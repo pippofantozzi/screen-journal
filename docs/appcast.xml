@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.14.1</title>
+      <description><![CDATA[Meetings now have their own transcription language (defaulting to Automatic), bias words, and microphone settings separate from Dictation, plus one-click Re-transcribe in another language.]]></description>
+      <pubDate>Sat, 28 Nov 2026 12:59:48 -0300</pubDate>
+      <sparkle:version>53</sparkle:version>
+      <sparkle:shortVersionString>0.14.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.14.1/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="EjM9ZepBVD1Ra/bQGF4UuG6bbU36T+J2US+Ef1ywZIQvkQiL2icb5twfpOxPVzsgQVSeFrXNTESlMgslwp0aBA==" length="6018070"/>
+    </item>
+    <item>
       <title>0.14.0</title>
       <description><![CDATA[Adds automatic meeting detection (with a screen-share-invisible prompt), dual-track recording, speaker-diarized transcripts and structured notes (TL;DR, decisions, action items, topics), and local People voice memory in Settings → Meetings.]]></description>
       <pubDate>Sat, 28 Nov 2026 12:56:43 -0300</pubDate>
