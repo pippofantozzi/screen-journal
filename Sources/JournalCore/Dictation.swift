@@ -193,7 +193,7 @@ struct Routing: Encodable {
 
 /// The language she dictates in. Telling the transcriber hears short clips better; `automatic` lets it detect,
 /// for when she switches between the two.
-public enum DictationLanguage: String, CaseIterable, Sendable {
+public enum DictationLanguage: String, CaseIterable, Codable, Sendable {
     case portuguese
     case english
     case automatic

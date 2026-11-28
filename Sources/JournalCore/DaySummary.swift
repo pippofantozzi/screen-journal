@@ -12,6 +12,20 @@ public struct DayDigest: Codable, Equatable, Sendable {
         public let count: Int
     }
 
+    public struct MeetingLink: Codable, Equatable, Sendable {
+        public let id: String
+        public let title: String
+        public let startedAt: Date
+        public let durationSeconds: TimeInterval
+
+        public init(id: String, title: String, startedAt: Date, durationSeconds: TimeInterval) {
+            self.id = id
+            self.title = title
+            self.startedAt = startedAt
+            self.durationSeconds = durationSeconds
+        }
+    }
+
     public let day: String
     public let activeSeconds: TimeInterval
     public let sessionCount: Int
@@ -21,10 +35,11 @@ public struct DayDigest: Codable, Equatable, Sendable {
     /// Switches between windows, named like `windows`. Shows ping-pong between tabs of one app.
     public let windowTransitions: [Transition]
     public let notes: [EventRecord]
+    public let meetings: [MeetingLink]
 }
 
 extension DayDigest {
-    /// Tolerates digests written before `windowTransitions` existed.
+    /// Tolerates digests written before `windowTransitions` or `meetings` existed.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         day = try c.decode(String.self, forKey: .day)
@@ -35,11 +50,17 @@ extension DayDigest {
         transitions = try c.decode([Transition].self, forKey: .transitions)
         windowTransitions = try c.decodeIfPresent([Transition].self, forKey: .windowTransitions) ?? []
         notes = try c.decode([EventRecord].self, forKey: .notes)
+        meetings = try c.decodeIfPresent([MeetingLink].self, forKey: .meetings) ?? []
     }
 }
 
 public enum DaySummary {
-    public static func digest(day: String, sessions: [Session], events: [EventRecord]) -> DayDigest {
+    public static func digest(
+        day: String,
+        sessions: [Session],
+        events: [EventRecord],
+        meetings: [DayDigest.MeetingLink] = []
+    ) -> DayDigest {
         DayDigest(
             day: day,
             activeSeconds: sessions.reduce(0) { $0 + $1.duration },
@@ -48,7 +69,8 @@ public enum DaySummary {
             windows: totals(sessions, by: windowName),
             transitions: switches(sessions.map(appName)),
             windowTransitions: switches(sessions.map(windowName)),
-            notes: events.filter { $0.kind == .note }
+            notes: events.filter { $0.kind == .note },
+            meetings: meetings.sorted { $0.startedAt < $1.startedAt }
         )
     }
 
@@ -59,6 +81,13 @@ public enum DaySummary {
             "Active: \(Format.clock(d.activeSeconds)) across \(d.sessionCount) sessions.",
             "",
         ]
+        if !d.meetings.isEmpty {
+            lines += ["## Meetings", ""]
+            lines += d.meetings.map {
+                "- \(Format.time($0.startedAt, timeZone)) — [\($0.title)](../../meetings/\($0.id)/notes.md) (\(Format.clock($0.durationSeconds)))"
+            }
+            lines.append("")
+        }
         if !d.notes.isEmpty {
             lines += ["## Notes", ""]
             lines += d.notes.map { "- \(Format.time($0.at, timeZone)) — \($0.text ?? "")" }

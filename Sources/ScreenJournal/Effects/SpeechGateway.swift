@@ -51,6 +51,60 @@ struct SpeechGateway: Sendable {
         return await written(body)
     }
 
+    /// Diarized transcription for meeting chunks and gray-zone pairwise voice checks.
+    func transcribeDiarized(
+        _ audio: Data,
+        mediaType: String = "audio/mp4",
+        words: [String] = [],
+        language: DictationLanguage = .default,
+        diarize: Bool = true,
+        chunkOffset: Double = 0,
+        chunkDuration: Double? = nil,
+        timeout: TimeInterval = 180
+    ) async -> Result<[TranscriptSegment], LabelError> {
+        let body: Data
+        do {
+            body = try MeetingTranscription.request(
+                audio: audio,
+                mediaType: mediaType,
+                words: words,
+                language: language,
+                diarize: diarize,
+                zeroRetention: Self.zeroRetention
+            )
+        } catch { return .failure(LabelError(message: error.localizedDescription)) }
+        let headers = [
+            "ai-gateway-protocol-version": "0.0.1",
+            "ai-transcription-model-specification-version": "4",
+            "ai-model-id": Self.transcriptionModel,
+        ]
+        return await GatewayHTTP.post(Self.transcriptionURL, key: key, headers: headers, body: body, timeout: timeout)
+            .flatMap { MeetingTranscription.segments(from: $0, chunkOffset: chunkOffset, chunkDuration: chunkDuration) }
+    }
+
+    /// Structured meeting breakdown (title, TL;DR, decisions, action items, topics, speaker guesses) via DeepSeek.
+    func analyzeMeeting(
+        record: MeetingRecord,
+        knownPeople: [Person],
+        ocrContext: String?,
+        customPrompt: String? = nil,
+        timeout: TimeInterval = 120
+    ) async -> Result<MeetingAnalysis, LabelError> {
+        let body: Data
+        do {
+            body = try MeetingAnalysisCodec.request(
+                model: Self.writeModel,
+                record: record,
+                knownPeople: knownPeople,
+                ocrContext: ocrContext,
+                customPrompt: customPrompt,
+                zeroRetention: Self.zeroRetention
+            )
+        } catch { return .failure(LabelError(message: error.localizedDescription)) }
+        return await GatewayHTTP.post(Self.chatURL, key: key, body: body, timeout: timeout)
+            .flatMap { MeetingAnalysisCodec.decode($0, customPrompt: customPrompt) }
+    }
+
     private func written(_ body: Data) async -> Result<String, LabelError> {
         await GatewayHTTP.post(Self.chatURL, key: key, body: body, timeout: 90).flatMap(Rewrite.text)
     }

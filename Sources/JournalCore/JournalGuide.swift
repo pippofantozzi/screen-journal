@@ -1,7 +1,7 @@
 /// Files the app keeps in the journal root so a Claude Code session there knows how to read it.
 /// Bump `version` whenever the text changes; the app rewrites stale copies on launch.
 public enum JournalGuide {
-    public static let version = 14
+    public static let version = 15
     public static let marker = "<!-- screen-journal-guide v\(version) -->"
     /// A link the app refreshes at every launch to its own binary.
     public static let commandPath = ".claude/sj"
@@ -59,6 +59,8 @@ public enum JournalGuide {
     .claude/sj tidy --keep-days 7 [--apply]                                      # per-day sizes; slims days older than N (never today) to session/visit/note images
     .claude/sj rebuild                                                            # regenerates sessions, summaries, digests, index.md, week.md
     .claude/sj label [--day 2026-10-21] [--titles-only] [--apply]                # labels unlabelled sessions; prints time by task and where to look first
+    .claude/sj meetings list                                                      # lists recorded meetings, durations, and speakers
+    .claude/sj meetings show <id>                                                 # prints a meeting's notes and speaker-attributed transcript
     ```
     `label` leaves the app running. Without `--apply` every command is a dry run that prints what it would do. With `--apply` it quits the app, makes the change, rebuilds the affected summaries, prints what changed and the space freed, and reopens the app.
 
@@ -66,6 +68,12 @@ public enum JournalGuide {
     ```
     profile.md              what Claude has learned about the owner (below). Read it first; missing until a skill writes it.
     projects.json           the owner's projects and the windows that belong to each (below)
+    people.json             saved people and local voice embeddings remembered across meetings
+    meetings/YYYY-MM-DD-HHmm-<slug>/
+      notes.md              TL;DR, decisions, action items, key topics, and open questions
+      transcript.md         speaker-attributed transcript with timestamps
+      meeting.json          full meeting metadata, speaker assignments, and segments
+      audio.m4a             dual-track recording (kept per retention setting)
     index.md                one line per day, newest first: active time, notes, top apps. Start here for the data.
     week.md                 last 7 days: time per app, windows seen on 2+ days, frequent app and window switches, notes by day
     reviews/                saved results of earlier sessions (e.g. 2026-10-27-automations.md). Read before repeating work; save new results here (`mkdir -p reviews` first: it may not exist yet).

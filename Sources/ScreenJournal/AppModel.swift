@@ -23,6 +23,26 @@ enum Preferences {
     static let awakeLowPowerFloor = "awakeLowPowerFloor"
     static let awakeEndFloor = "awakeEndFloor"
     static let awakeThermalRules = "awakeThermalRules"
+    static let meetingsAutoDetect = "meetingsAutoDetect"
+    static let meetingsLanguage = "meetingsLanguage"
+    static let meetingsAudioRetentionDays = "meetingsAudioRetentionDays"
+    static let meetingsMutedApps = "meetingsMutedApps"
+
+    static var meetingsAutoDetectEnabled: Bool {
+        UserDefaults.standard.object(forKey: meetingsAutoDetect) as? Bool ?? true
+    }
+
+    static var currentMeetingsLanguage: DictationLanguage {
+        UserDefaults.standard.string(forKey: meetingsLanguage).flatMap(DictationLanguage.init(rawValue:)) ?? currentDictationLanguage
+    }
+
+    static var currentMeetingsAudioRetentionDays: Int {
+        UserDefaults.standard.object(forKey: meetingsAudioRetentionDays) as? Int ?? 30
+    }
+
+    static var currentMutedMeetingApps: [String] {
+        UserDefaults.standard.stringArray(forKey: meetingsMutedApps) ?? []
+    }
 
     /// For AppKit, which reads it once when a window opens; SwiftUI views follow it live through `Localized`.
     static var currentLanguage: Language {
@@ -83,6 +103,8 @@ enum Preferences {
             dictationLanguage: DictationLanguage.default.rawValue, dictationMicrophone: "",
             awakeKeepDisplay: false, awakeLowPowerOnLidClose: true,
             awakeLowPowerFloor: 40, awakeEndFloor: 10, awakeThermalRules: true,
+            meetingsAutoDetect: true, meetingsLanguage: DictationLanguage.default.rawValue,
+            meetingsAudioRetentionDays: 30, meetingsMutedApps: [String](),
         ])
     }
 }
@@ -416,8 +438,13 @@ final class AppModel {
         let today = store.day(of: Date())
         let retention = max(1, defaults.integer(forKey: Preferences.retentionDays))
         let autoTidyDays = defaults.bool(forKey: Preferences.autoTidy) ? Preferences.autoTidyKeepFullDays : nil
+        let meetingAudioRetention = Preferences.currentMeetingsAudioRetentionDays
+        let root = store.root
         Task { [worker] in
             await worker.catchUp(today: today, retentionDays: retention, autoTidyDays: autoTidyDays)
+            if meetingAudioRetention > 0 {
+                MeetingStore(root: root).purgeExpiredAudio(keepDays: meetingAudioRetention)
+            }
         }
     }
 

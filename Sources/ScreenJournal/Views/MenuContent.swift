@@ -4,9 +4,16 @@ import SwiftUI
 struct StatusIcon: View {
     let model: AppModel
     let awake: AwakeController
+    let meetings: MeetingController
 
     var body: some View {
-        if awake.isActive, !awake.countdownText.isEmpty {
+        if meetings.isRecording {
+            HStack(spacing: 4) {
+                Image(systemName: "record.circle.fill")
+                Text(meetings.recordingClockText)
+                    .monospacedDigit()
+            }
+        } else if awake.isActive, !awake.countdownText.isEmpty {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
                 Text(awake.countdownText)
@@ -33,9 +40,14 @@ struct MenuContent: View {
     @Environment(\.language) private var language
 
     private var awake: AwakeController { windows.awake }
+    private var meetings: MeetingController { windows.meetings }
 
     var body: some View {
         Text(headline)
+
+        if meetings.isRecording {
+            Text(language("Recording Meeting · %@", meetings.recordingClockText))
+        }
 
         if let awakeLine {
             Text(awakeLine)
@@ -48,6 +60,19 @@ struct MenuContent: View {
         if model.status == .needsScreenAccess {
             Button(language("Turn Screen Access Back On…")) { windows.showOnboarding(at: .screenAccess) }
         }
+
+        Divider()
+
+        if meetings.isRecording {
+            Button(language("Stop Recording")) {
+                Task { await meetings.stopRecordingAndProcess() }
+            }
+        } else {
+            Button(language("Record Meeting")) {
+                meetings.startManualRecording()
+            }
+        }
+        Button(language("Meetings…")) { windows.showMeetings() }
 
         Divider()
 

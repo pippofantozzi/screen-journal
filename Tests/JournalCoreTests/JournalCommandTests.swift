@@ -31,6 +31,24 @@ struct JournalCommandTests {
         #expect(launch("awake", "backstop") == .command(.awake(["backstop"]), root: nil))
     }
 
+    @Test func parsesMeetingsSubcommands() {
+        #expect(launch("meetings", "list") == .command(.meetings(.list), root: nil))
+        #expect(launch("meetings", "list", "--root", "/tmp/sj") == .command(.meetings(.list), root: "/tmp/sj"))
+        #expect(launch("--root", "/tmp/sj", "meetings", "show", "2026-11-28-1430-sync")
+            == .command(.meetings(.show(id: "2026-11-28-1430-sync")), root: "/tmp/sj"))
+        #expect(launch("meetings", "process", "--audio", "/tmp/m1.wav", "--mono", "--title", "Weekly Sync", "--language", "english")
+            == .command(.meetings(.process(audio: "/tmp/m1.wav", mono: true, title: "Weekly Sync", language: .english)), root: nil))
+        #expect(launch("meetings", "assign", "--meeting", "m1", "--speaker", "speaker_1", "--person", "Ana Silva")
+            == .command(.meetings(.assign(meetingID: "m1", speakerID: "speaker_1", personName: "Ana Silva")), root: nil))
+        guard case .invalid = launch("meetings"),
+              case .invalid = launch("meetings", "show"),
+              case .invalid = launch("meetings", "process")
+        else {
+            Issue.record("expected invalid meetings commands to fail")
+            return
+        }
+    }
+
     @Test func exportsAWhatsAppChat() {
         #expect(launch("whatsapp") == .command(.whatsapp(chat: nil, last: 200, out: nil), root: nil))
         #expect(launch("whatsapp", "--chat", "Bru", "--last", "50", "--out", "/tmp")

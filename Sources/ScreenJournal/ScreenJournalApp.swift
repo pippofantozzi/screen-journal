@@ -9,7 +9,7 @@ struct ScreenJournalApp: App {
         MenuBarExtra {
             Localized { MenuContent(model: delegate.model, windows: delegate.windows) }
         } label: {
-            StatusIcon(model: delegate.model, awake: delegate.windows.awake)
+            StatusIcon(model: delegate.model, awake: delegate.windows.awake, meetings: delegate.windows.meetings)
         }
     }
 }
@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.startWhatsAppTap()
         windows.startDictation()
         windows.startAwake()
+        windows.startMeetings()
         if model.isOnboarded {
             model.start()
             if model.shouldAskForContext {
@@ -42,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        windows.stopMeetings()
         windows.stopAwake()
         model.stop()
     }
@@ -67,9 +69,12 @@ final class WindowPresenter {
     private var waitForWhatsAppTrust: Task<Void, Never>?
     let dictation = DictationController()
     let awake = AwakeController()
+    let meetings: MeetingController
+    let settingsNavigation = SettingsNavigation()
 
     init(model: AppModel) {
         self.model = model
+        self.meetings = MeetingController(journalStore: model.store)
     }
 
     func showOnboarding(at step: OnboardingView.Step? = nil) {
@@ -94,15 +99,22 @@ final class WindowPresenter {
         }
     }
 
-    func showSettings() {
-        show("settings", title: language("Screen Journal Settings"), size: CGSize(width: 720, height: 640)) {
+    func showSettings(pane: SettingsView.Pane? = nil) {
+        if let pane { settingsNavigation.pane = pane }
+        show("settings", title: language("Screen Journal Settings"), size: CGSize(width: 920, height: 660), resizable: true) {
             SettingsView(
                 model: self.model,
                 dictation: self.dictation,
                 awake: self.awake,
+                meetings: self.meetings,
+                navigation: self.settingsNavigation,
                 noteShortcutWorks: self.noteShortcutWorks
             ) { [weak self] in self?.showGuide() }
         }
+    }
+
+    func showMeetings() {
+        showSettings(pane: .meetings)
     }
 
     /// Asks for confirmation before permanently removing the last `minutes` of capture.
@@ -160,6 +172,17 @@ final class WindowPresenter {
         awake.stopSync()
     }
 
+    func startMeetings() {
+        meetings.start(
+            isDictating: { [weak self] in self?.dictation.isRecording == true },
+            onOpenMeetings: { [weak self] in self?.showMeetings() }
+        )
+    }
+
+    func stopMeetings() {
+        meetings.stopSyncForQuit()
+    }
+
     /// A floating panel that takes typing without activating the app: her app stays in front,
     /// so the note is about what she was doing and the journal sees no app switch.
     func showNote() {
@@ -212,16 +235,21 @@ final class WindowPresenter {
     /// Window titles are AppKit's, read once when a window opens.
     private var language: Language { Preferences.currentLanguage }
 
-    private func show<Content: View>(_ id: String, title: String, size: CGSize, chromeless: Bool = false, content: () -> Content) {
+    private func show<Content: View>(_ id: String, title: String, size: CGSize, chromeless: Bool = false, resizable: Bool = false, content: () -> Content) {
         if let existing = windows[id] {
             bringForward(existing)
             return
         }
+        var style: NSWindow.StyleMask = chromeless ? [.titled, .closable, .fullSizeContentView] : [.titled, .closable]
+        if resizable { style.insert(.resizable) }
         let window = NSWindow(
             contentRect: CGRect(origin: .zero, size: size),
-            styleMask: chromeless ? [.titled, .closable, .fullSizeContentView] : [.titled, .closable],
+            styleMask: style,
             backing: .buffered, defer: false
         )
+        if resizable {
+            window.minSize = CGSize(width: 720, height: 520)
+        }
         window.title = title
         window.titlebarAppearsTransparent = chromeless
         window.titleVisibility = chromeless ? .hidden : .visible

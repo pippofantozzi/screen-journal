@@ -169,7 +169,8 @@ struct JournalStore: Sendable {
         let frames = try JournalCoding.decodeLines(FrameRecord.self, from: read(dir.appending(path: "frames.jsonl")))
         let events = try JournalCoding.decodeLines(EventRecord.self, from: read(dir.appending(path: "events.jsonl")))
         let sessions = SessionBuilder.sessions(from: frames)
-        let digest = DaySummary.digest(day: day, sessions: sessions, events: events)
+        let meetings = MeetingStore(root: root).meetings(onDay: day)
+        let digest = DaySummary.digest(day: day, sessions: sessions, events: events, meetings: meetings)
 
         try jsonl(sessions).write(to: dir.appending(path: "sessions.jsonl"), atomically: true, encoding: .utf8)
         try DaySummary.markdown(digest, timeZone: timeZone).write(to: dir.appending(path: "summary.md"), atomically: true, encoding: .utf8)

@@ -62,12 +62,21 @@ public enum JournalCommand: Equatable, Sendable {
     case polish(text: String, words: [String])
     /// Controls Keep Awake sessions on the running app or runs the recovery backstop.
     case awake([String])
+    /// Lists, inspects, processes, or updates recorded meetings.
+    case meetings(MeetingsAction)
+
+    public enum MeetingsAction: Equatable, Sendable {
+        case list
+        case show(id: String)
+        case process(audio: String, mono: Bool, title: String?, language: DictationLanguage)
+        case assign(meetingID: String, speakerID: String, personName: String)
+    }
 
     public struct Usage: Error, Equatable {
         public let message: String
     }
 
-    static let names: Set<String> = ["forget", "tidy", "rebuild", "label", "cases", "dictate", "whatsapp", "polish", "awake"]
+    static let names: Set<String> = ["forget", "tidy", "rebuild", "label", "cases", "dictate", "whatsapp", "polish", "awake", "meetings"]
 
     static let usage = """
     Usage:
@@ -81,6 +90,10 @@ public enum JournalCommand: Equatable, Sendable {
       ScreenJournal whatsapp [--chat <name>] [--last 200] [--out <folder>]
       ScreenJournal polish --text <message> [--word <name> …]
       ScreenJournal awake <start|extend|stop|status|backstop>
+      ScreenJournal meetings list
+      ScreenJournal meetings show <id>
+      ScreenJournal meetings process --audio <file> [--mono] [--title <title>] [--language portuguese|english|automatic]
+      ScreenJournal meetings assign --meeting <id> --speaker <speaker_1> --person <name>
     """
 
     fileprivate static func parse(_ name: String, _ options: inout Options, timeZone: TimeZone) -> Result<JournalCommand, Usage> {
@@ -92,6 +105,7 @@ public enum JournalCommand: Equatable, Sendable {
         case "dictate": dictate(&options)
         case "whatsapp": whatsapp(&options)
         case "polish": polish(&options)
+        case "meetings": meetings(&options)
         default: .success(.rebuild)
         }
     }
@@ -156,6 +170,42 @@ public enum JournalCommand: Equatable, Sendable {
         return .success(.whatsapp(chat: chat, last: last, out: out))
     }
 
+    private static func meetings(_ options: inout Options) -> Result<JournalCommand, Usage> {
+        guard let sub = options.takePositional() else {
+            return fail("meetings takes list, show <id>, process --audio <file>, or assign.")
+        }
+        switch sub {
+        case "list":
+            return .success(.meetings(.list))
+        case "show":
+            guard let id = options.takePositional(), !id.isEmpty else {
+                return fail("meetings show needs a meeting id.")
+            }
+            return .success(.meetings(.show(id: id)))
+        case "process":
+            let mono = options.flag("--mono")
+            let title = options.take("--title")
+            let spoken = options.take("--language")
+            guard let audio = options.take("--audio"), !audio.isEmpty else {
+                return fail("meetings process needs --audio with an audio file.")
+            }
+            guard let language = spoken.map(DictationLanguage.init(rawValue:)) ?? .default else {
+                return fail("--language is portuguese, english or automatic.")
+            }
+            return .success(.meetings(.process(audio: audio, mono: mono, title: title, language: language)))
+        case "assign":
+            guard let meetingID = options.take("--meeting"), !meetingID.isEmpty,
+                  let speakerID = options.take("--speaker"), !speakerID.isEmpty,
+                  let personName = options.take("--person"), !personName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                return fail("meetings assign needs --meeting <id> --speaker <speaker_1> --person <name>.")
+            }
+            return .success(.meetings(.assign(meetingID: meetingID, speakerID: speakerID, personName: personName)))
+        default:
+            return fail("Unknown meetings action: \(sub)")
+        }
+    }
+
     /// nil when not given; every day.
     private static func day(_ options: inout Options) -> Result<String?, Usage> {
         let day = options.take("--day")
@@ -190,6 +240,11 @@ private struct Options {
 
     var leftover: String? {
         words.isEmpty ? nil : "Unexpected: \(words.joined(separator: " "))\n\n\(JournalCommand.usage)"
+    }
+
+    mutating func takePositional() -> String? {
+        guard let first = words.first, !first.hasPrefix("--") else { return nil }
+        return words.removeFirst()
     }
 
     mutating func flag(_ name: String) -> Bool {

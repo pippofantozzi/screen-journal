@@ -27,6 +27,9 @@ struct JournalCLI {
         if case let .awake(arguments) = command {
             return AwakeCLI.run(arguments: arguments)
         }
+        if case let .meetings(action) = command {
+            return meetings(action)
+        }
         guard FileManager.default.fileExists(atPath: store.daysDir.path) else {
             print("No journal at \(store.root.path).")
             return 1
@@ -37,7 +40,7 @@ struct JournalCLI {
         case .rebuild: return withAppQuit { rebuild() }
         case let .label(day, titlesOnly, apply): return label(day: day, titlesOnly: titlesOnly, apply: apply)
         case let .cases(day, out, apply): return cases(day: day, out: URL(filePath: out), apply: apply)
-        case .dictate, .whatsapp, .polish, .awake: return 0
+        case .dictate, .whatsapp, .polish, .awake, .meetings: return 0
         }
     }
 
@@ -527,6 +530,130 @@ struct JournalCLI {
             return 0
         case .failure(let failure):
             return failed(message: "\(failure)")
+        }
+    }
+
+    // MARK: meetings
+
+    private func meetings(_ action: JournalCommand.MeetingsAction) -> Int32 {
+        let meetingStore = MeetingStore(root: store.root)
+        switch action {
+        case .list:
+            let records = meetingStore.listMeetings()
+            guard !records.isEmpty else {
+                print("No meetings recorded yet.")
+                return 0
+            }
+            for record in records {
+                let speakers = record.speakers.map(\.resolvedName).joined(separator: ", ")
+                print("\(record.id)\t\(Format.clock(record.durationSeconds))\t\(record.title)\t[\(speakers)]")
+            }
+            return 0
+
+        case .show(let id):
+            guard let record = meetingStore.loadMeeting(id: id) else {
+                return failed(message: "No meeting with id \(id).")
+            }
+            print(record.notesMarkdown(timeZone: store.timeZone))
+            print("---\n")
+            print(record.transcriptMarkdown(timeZone: store.timeZone))
+            return 0
+
+        case let .process(audioPath, mono, title, language):
+            let sourceURL = URL(filePath: audioPath)
+            guard FileManager.default.fileExists(atPath: sourceURL.path) else {
+                return failed(message: "Audio file not found: \(audioPath)")
+            }
+            guard let gateway = SpeechGateway.configured() else {
+                return failed(message: "No AI Gateway key: save one in Settings → General, or set \(GatewayKey.envName).")
+            }
+            let startedAt = Date()
+            let folderID = meetingStore.uniqueFolderID(
+                startedAt: startedAt,
+                appName: nil,
+                title: title ?? sourceURL.deletingPathExtension().lastPathComponent
+            )
+            let dir = meetingStore.meetingDir(folderID)
+            let audioFilename = "audio.\(sourceURL.pathExtension.isEmpty ? "m4a" : sourceURL.pathExtension.lowercased())"
+            let destAudio = meetingStore.audioURL(for: folderID, filename: audioFilename)
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: sourceURL, to: destAudio)
+                let initial = MeetingRecord(
+                    id: folderID,
+                    title: title ?? sourceURL.deletingPathExtension().lastPathComponent,
+                    startedAt: startedAt,
+                    language: language,
+                    audioFilename: audioFilename,
+                    isStereoDualTrack: !mono,
+                    status: .pendingTranscription
+                )
+                try meetingStore.saveMeeting(initial)
+            } catch {
+                return failed(error)
+            }
+
+            let pipeline = MeetingPipeline(meetingStore: meetingStore, journalStore: store, gateway: gateway)
+            let result = blocking {
+                await pipeline.process(meetingID: folderID, forceMono: mono)
+            }
+            switch result {
+            case .success(let record):
+                print("Processed meeting: \(record.id)")
+                print("Title: \(record.title)")
+                print("Duration: \(Format.clock(record.durationSeconds))")
+                print("Speakers (\(record.speakers.count)):")
+                for spk in record.speakers {
+                    let matchInfo = spk.suggestionSource.map { " [\($0.rawValue)]" } ?? ""
+                    let suggestion = spk.suggestedName.map { " (suggested: \($0))" } ?? ""
+                    print("  - \(spk.rawID): \(spk.resolvedName)\(matchInfo)\(suggestion) — \(String(format: "%.1fs", spk.speakingSeconds))")
+                }
+                print("Notes: \(meetingStore.notesURL(for: record.id).path)")
+                print("Transcript: \(meetingStore.transcriptURL(for: record.id).path)")
+                return 0
+            case .failure(let error):
+                return failed(message: error.message)
+            }
+
+        case let .assign(meetingID, speakerID, personName):
+            guard let record = meetingStore.loadMeeting(id: meetingID) else {
+                return failed(message: "No meeting with id \(meetingID).")
+            }
+            guard let slot = record.speaker(for: speakerID) else {
+                return failed(message: "No speaker \(speakerID) in meeting \(meetingID).")
+            }
+            var directory = meetingStore.loadPeople()
+            var person = directory.findByNameOrAlias(personName) ?? Person(name: personName)
+            if let embedding = slot.embedding {
+                person = person.updatingEmbedding(embedding, metAt: record.startedAt, incrementMeeting: true)
+            }
+            if person.clipFilename == nil,
+               let audioFilename = record.audioFilename,
+               let pStart = slot.previewStart,
+               let pEnd = slot.previewEnd {
+                let clipFilename = "\(person.id.uuidString).m4a"
+                let audioURL = meetingStore.audioURL(for: meetingID, filename: audioFilename)
+                let clipURL = meetingStore.clipURL(filename: clipFilename)
+                let savedClip = blocking {
+                    guard let decoded = try? await MeetingAudioCodec.readAudio(at: audioURL) else { return false }
+                    let track = record.isStereoDualTrack && decoded.isStereo ? decoded.right : decoded.channel(.monoMix)
+                    let a = max(0, Int(pStart * Double(decoded.sampleRate)))
+                    let b = min(track.count, Int(min(pEnd + 4.0, pStart + 10.0) * Double(decoded.sampleRate)))
+                    guard b - a > decoded.sampleRate else { return false }
+                    return (try? await MeetingAudioCodec.writeM4A(samples: track[a..<b], to: clipURL, sampleRate: decoded.sampleRate)) != nil
+                }
+                if savedClip { person.clipFilename = clipFilename }
+            }
+            directory = directory.upserting(person)
+            let updated = record.assigning(speakerID: speakerID, personID: person.id, displayName: person.name)
+            do {
+                try meetingStore.savePeople(directory)
+                try meetingStore.saveMeeting(updated)
+            } catch {
+                return failed(error)
+            }
+            print("Assigned \(speakerID) in \(meetingID) to \(person.name) (embeddings: \(person.embeddingCount), clip: \(person.clipFilename ?? "none")).")
+            return 0
         }
     }
 
