@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.14.0</title>
+      <description><![CDATA[Adds automatic meeting detection (with a screen-share-invisible prompt), dual-track recording, speaker-diarized transcripts and structured notes (TL;DR, decisions, action items, topics), and local People voice memory in Settings → Meetings.]]></description>
+      <pubDate>Sat, 28 Nov 2026 12:56:43 -0300</pubDate>
+      <sparkle:version>51</sparkle:version>
+      <sparkle:shortVersionString>0.14.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.14.0/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="lFhRLyhIf3/6oLRVH6VqNvG1IYNOevA9KPViwLvpqZCVoEVYS/BJR3KAZLc37o3JVz+h+a2uBbrgf3v9Sy1VBA==" length="5969360"/>
+    </item>
+    <item>
       <title>0.13.0</title>
       <description><![CDATA[Highlight a message and press Ctrl+Option+P to polish it for WhatsApp: better grammar, clearer sentences, tidy formatting. Adds Keep Awake in the menu bar to stop the Mac sleeping for a set time. The window shortcuts and Settings → Windows are removed.]]></description>
       <pubDate>Fri, 27 Nov 2026 21:54:54 -0300</pubDate>
