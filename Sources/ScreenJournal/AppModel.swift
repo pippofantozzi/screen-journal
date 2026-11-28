@@ -25,6 +25,8 @@ enum Preferences {
     static let awakeThermalRules = "awakeThermalRules"
     static let meetingsAutoDetect = "meetingsAutoDetect"
     static let meetingsLanguage = "meetingsLanguage"
+    static let meetingsWords = "meetingsWords"
+    static let meetingsMicrophone = "meetingsMicrophone"
     static let meetingsAudioRetentionDays = "meetingsAudioRetentionDays"
     static let meetingsMutedApps = "meetingsMutedApps"
 
@@ -33,7 +35,17 @@ enum Preferences {
     }
 
     static var currentMeetingsLanguage: DictationLanguage {
-        UserDefaults.standard.string(forKey: meetingsLanguage).flatMap(DictationLanguage.init(rawValue:)) ?? currentDictationLanguage
+        UserDefaults.standard.string(forKey: meetingsLanguage).flatMap(DictationLanguage.init(rawValue:)) ?? .automatic
+    }
+
+    static var currentMeetingsWords: [String] {
+        UserDefaults.standard.stringArray(forKey: meetingsWords) ?? []
+    }
+
+    /// Empty string / nil means System Default (keeps active Bluetooth/headset mic used by the call).
+    static var currentMeetingsMicrophone: String? {
+        let uid = UserDefaults.standard.string(forKey: meetingsMicrophone)
+        return uid?.isEmpty == false ? uid : nil
     }
 
     static var currentMeetingsAudioRetentionDays: Int {
@@ -103,7 +115,8 @@ enum Preferences {
             dictationLanguage: DictationLanguage.default.rawValue, dictationMicrophone: "",
             awakeKeepDisplay: false, awakeLowPowerOnLidClose: true,
             awakeLowPowerFloor: 40, awakeEndFloor: 10, awakeThermalRules: true,
-            meetingsAutoDetect: true, meetingsLanguage: DictationLanguage.default.rawValue,
+            meetingsAutoDetect: true, meetingsLanguage: DictationLanguage.automatic.rawValue,
+            meetingsWords: [String](), meetingsMicrophone: "",
             meetingsAudioRetentionDays: 30, meetingsMutedApps: [String](),
         ])
     }

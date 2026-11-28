@@ -420,5 +420,8 @@ public enum Language: String, CaseIterable, Sendable {
         "Muted apps": "Apps silenciados",
         "Ask again": "Voltar a perguntar",
         "Meeting Settings": "Ajustes de reuniões",
+        "Transcription language": "Idioma da transcrição",
+        "System Default": "Padrão do sistema",
+        "Re-transcribe in": "Retranscrever em",
     ]
 }

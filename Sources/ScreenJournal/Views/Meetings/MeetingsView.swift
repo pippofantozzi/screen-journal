@@ -20,8 +20,12 @@ struct MeetingsView: View {
     @State private var copiedBadge = false
 
     @AppStorage(Preferences.meetingsAutoDetect) private var autoDetect = true
-    @AppStorage(Preferences.meetingsLanguage) private var meetingLanguageRaw = DictationLanguage.default.rawValue
+    @AppStorage(Preferences.meetingsLanguage) private var meetingLanguageRaw = DictationLanguage.automatic.rawValue
+    @AppStorage(Preferences.meetingsMicrophone) private var meetingMicrophoneUID = ""
     @AppStorage(Preferences.meetingsAudioRetentionDays) private var audioRetentionDays = 30
+    @State private var meetingWords = Preferences.currentMeetingsWords
+    @State private var wordDraft = ""
+    @State private var audioInputs = AudioInputs.available()
 
     enum DetailTab: String, CaseIterable {
         case summary, transcript
@@ -190,15 +194,31 @@ struct MeetingsView: View {
             Toggle(language("Detect meetings automatically"), isOn: $autoDetect)
 
             HStack {
-                Text(language("Language"))
+                Text(language("Transcription language"))
                 Spacer()
                 Picker("", selection: $meetingLanguageRaw) {
+                    Text(language("Automatic")).tag(DictationLanguage.automatic.rawValue)
                     Text(language("Portuguese")).tag(DictationLanguage.portuguese.rawValue)
                     Text(language("English")).tag(DictationLanguage.english.rawValue)
-                    Text(language("Automatic")).tag(DictationLanguage.automatic.rawValue)
                 }
                 .labelsHidden()
                 .frame(width: 130)
+            }
+
+            HStack {
+                Text(language("Microphone"))
+                Spacer()
+                Picker("", selection: $meetingMicrophoneUID) {
+                    Text(language("System Default")).tag("")
+                    if !audioInputs.isEmpty {
+                        Divider()
+                        ForEach(audioInputs) { input in
+                            Text(input.name).tag(input.id)
+                        }
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 160)
             }
 
             HStack {
@@ -210,6 +230,42 @@ struct MeetingsView: View {
                 }
                 .labelsHidden()
                 .frame(width: 130)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(language("Words"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                if !meetingWords.isEmpty {
+                    FlowLayout(spacing: 5) {
+                        ForEach(meetingWords, id: \.self) { word in
+                            HStack(spacing: 4) {
+                                Text(word).font(.caption)
+                                Button {
+                                    meetingWords.removeAll { $0 == word }
+                                    UserDefaults.standard.set(meetingWords, forKey: Preferences.meetingsWords)
+                                } label: {
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                        }
+                    }
+                }
+                TextField(language("Add a name or term, then press Return"), text: $wordDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .onSubmit {
+                        meetingWords = DictationWords.adding(wordDraft, to: meetingWords)
+                        UserDefaults.standard.set(meetingWords, forKey: Preferences.meetingsWords)
+                        wordDraft = ""
+                    }
             }
 
             let muted = Preferences.currentMutedMeetingApps
@@ -231,7 +287,11 @@ struct MeetingsView: View {
             }
         }
         .padding(14)
-        .frame(width: 300)
+        .frame(width: 340)
+        .onAppear {
+            audioInputs = AudioInputs.available()
+            meetingWords = Preferences.currentMeetingsWords
+        }
     }
 
     private func meetingRow(_ meeting: MeetingRecord) -> some View {
@@ -400,6 +460,20 @@ struct MeetingsView: View {
                 }
 
                 Menu {
+                    if meeting.audioFilename != nil && !meeting.status.isProcessing {
+                        Menu(language("Re-transcribe in")) {
+                            Button(language("Automatic")) {
+                                controller.retranscribe(meetingID: meeting.id, language: .automatic)
+                            }
+                            Button(language("Portuguese")) {
+                                controller.retranscribe(meetingID: meeting.id, language: .portuguese)
+                            }
+                            Button(language("English")) {
+                                controller.retranscribe(meetingID: meeting.id, language: .english)
+                            }
+                        }
+                        Divider()
+                    }
                     Button(language("Open Folder")) {
                         controller.openMeetingFolder(id: meeting.id)
                     }

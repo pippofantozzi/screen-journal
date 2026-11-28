@@ -213,7 +213,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         let folderID = meetingStore.uniqueFolderID(startedAt: startedAt, appName: appName, title: windowTitle ?? appName)
         let audioURL = meetingStore.audioURL(for: folderID, filename: "audio.m4a")
 
-        let micUID = AudioInputs.preferred(savedUID: Preferences.currentDictationMicrophone)
+        let micUID = Preferences.currentMeetingsMicrophone
         let startResult = await recorder.start(
             to: audioURL,
             micDeviceUID: micUID,
@@ -356,7 +356,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             }
             return
         }
-        let words = Preferences.currentDictationWords
+        let words = Preferences.currentMeetingsWords
         let pipeline = MeetingPipeline(meetingStore: meetingStore, journalStore: journalStore, gateway: gateway)
         let notifyReload: @Sendable () -> Void = { [weak self] in
             Task { @MainActor in self?.reload() }
@@ -367,6 +367,19 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             }
             notifyReload()
         }
+    }
+
+    /// Re-transcribes and re-analyzes a meeting with an explicit language override.
+    func retranscribe(meetingID: String, language: DictationLanguage) {
+        guard var record = meetingStore.loadMeeting(id: meetingID), record.audioFilename != nil else { return }
+        record.language = language
+        record.segments = []
+        record.speakers = []
+        record.analysis = nil
+        record.status = .pendingTranscription
+        try? meetingStore.saveMeeting(record)
+        reload()
+        queueProcessing(meetingID: meetingID)
     }
 
     func reanalyze(meetingID: String, customPrompt: String?) {
