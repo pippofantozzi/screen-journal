@@ -14,6 +14,8 @@ final class AwakeController {
     private(set) var closedLidProtected: Bool = false
     private(set) var sudoersReady: Bool = false
     private(set) var lastError: String?
+    private(set) var busyAgents: [String] = []
+    private(set) var lastReport: ClosedLidReport?
 
     var isActive: Bool { session != nil }
 
@@ -24,10 +26,35 @@ final class AwakeController {
     private var wasHot = false
     private var tickCount = 0
 
+    private struct ClosedLid {
+        let at: Date
+        let battery: Int?
+        let networkDrops: Int
+        let hotspotTime: TimeInterval
+        var sessionEnded: AwakeEndReason?
+    }
+
+    private var closedLid: ClosedLid?
+    private var isReconcilingLid = false
+    private var lidSettling: Task<Void, Never>?
+    private var lidWatcher: LidWatcher?
+    private var activity = AgentActivity()
+    private var agentWatch: Task<Void, Never>?
+    /// Stopped by her or by a safety floor while agents worked: not restarted until they go idle.
+    private var autoStartHeldBack = false
+    private var handoff = NetworkHandoff()
+    private var isCheckingNetwork = false
+
     private var ownBundleID: String { Bundle.main.bundleIdentifier ?? AwakeIPC.defaultBundleID }
 
     func start() {
         startIPCListener()
+        lidWatcher = LidWatcher { [weak self] in self?.lidMayHaveMoved() }
+        lidWatcher?.start()
+        startWatchingAgents()
+        NetworkPath.shared.listen { [weak self] in
+            Task { @MainActor in await self?.checkNetwork() }
+        }
         Task {
             let ready = await Task.detached(priority: .utility) { PmsetBridge.isPasswordlessSudoAvailable() }.value
             self.sudoersReady = ready
@@ -50,23 +77,12 @@ final class AwakeController {
             DistributedNotificationCenter.default().removeObserver(ipcObserver)
             self.ipcObserver = nil
         }
+        lidWatcher?.stop()
+        agentWatch?.cancel()
         assertions.releaseAll()
-        do {
-            try AwakeStore.withLock(timeout: 2.0) {
-                var diskJournal = AwakeStore.readJournal()
-                if diskJournal.sleepDisabledByUs {
-                    try? PmsetBridge.setSleepDisabled(false)
-                    diskJournal.sleepDisabledByUs = false
-                }
-                if diskJournal.lowPowerSetByUs {
-                    try? PmsetBridge.setLowPowerMode(false)
-                    diskJournal.lowPowerSetByUs = false
-                }
-                try? AwakeStore.writeJournal(diskJournal)
-                AwakeStore.removeSession()
-            }
-        } catch {
-            // Best effort on quit; backstop remains armed if lock couldn't be acquired.
+        _ = try? AwakeStore.withLock(timeout: 2.0) {
+            try? AwakeStore.writeJournal(AwakeUndo.everything(in: AwakeStore.readJournal()).journal)
+            AwakeStore.removeSession()
         }
         AwakeBackstopAgent.disarm()
         session = nil
@@ -78,8 +94,19 @@ final class AwakeController {
 
     @discardableResult
     func startSession(duration: TimeInterval) async -> (ok: Bool, message: String) {
+        let keepDisplayAwake = Preferences.currentAwakeConfig.keepDisplayAwake
+        return await begin(AwakeSession.start(duration: duration, now: Date(), keepDisplayAwake: keepDisplayAwake))
+    }
+
+    /// Stays awake until the agents have been idle for a while, however long that takes.
+    @discardableResult
+    func startFollowingAgents() async -> (ok: Bool, message: String) {
+        let keepDisplayAwake = Preferences.currentAwakeConfig.keepDisplayAwake
+        return await begin(AwakeSession.followingAgents(now: Date(), keepDisplayAwake: keepDisplayAwake))
+    }
+
+    private func begin(_ next: AwakeSession) async -> (ok: Bool, message: String) {
         let config = Preferences.currentAwakeConfig
-        let next = AwakeSession.start(duration: duration, now: Date(), keepDisplayAwake: config.keepDisplayAwake)
         let remaining = next.remaining(at: Date())
 
         let ready = await Task.detached(priority: .utility) { PmsetBridge.isPasswordlessSudoAvailable() }.value
@@ -127,12 +154,21 @@ final class AwakeController {
         lastError = errorMessage
         wasHot = false
         tickCount = 0
+        handoff = NetworkHandoff()
+        autoStartHeldBack = false
         countdownText = next.formattedRemaining(at: Date())
+        if !config.hotspotName.isEmpty {
+            // Read while she is here to allow it: a Keychain prompt behind a closed lid would never be answered.
+            Task.detached(priority: .utility) { _ = HotspotPassword.secret.read() }
+        }
         startMonitoring()
         await evaluateFloors()
         writeStatus()
 
         let mode = closedLid ? "lid-closed protected" : "lid-open only"
+        if next.followsAgents {
+            return (true, "Keeping Mac awake while agents work (\(mode)).")
+        }
         return (true, "Keeping Mac awake for \(next.formattedRemaining(at: Date())) (\(mode)).")
     }
 
@@ -177,30 +213,13 @@ final class AwakeController {
         let outcome: (journal: AwakeJournal, error: String?) = await Task.detached(priority: .userInitiated) {
             do {
                 return try AwakeStore.withLock {
-                    var diskJournal = AwakeStore.readJournal()
-                    var errors: [String] = []
-                    if diskJournal.sleepDisabledByUs {
-                        do {
-                            try PmsetBridge.setSleepDisabled(false)
-                            diskJournal.sleepDisabledByUs = false
-                        } catch {
-                            errors.append(error.localizedDescription)
-                        }
-                    }
-                    if diskJournal.lowPowerSetByUs {
-                        do {
-                            try PmsetBridge.setLowPowerMode(false)
-                            diskJournal.lowPowerSetByUs = false
-                        } catch {
-                            errors.append(error.localizedDescription)
-                        }
-                    }
-                    try? AwakeStore.writeJournal(diskJournal)
-                    if !diskJournal.isDirty {
+                    let undone = AwakeUndo.everything(in: AwakeStore.readJournal())
+                    try? AwakeStore.writeJournal(undone.journal)
+                    if !undone.journal.isDirty {
                         AwakeStore.removeSession()
                         AwakeBackstopAgent.disarm()
                     }
-                    return (diskJournal, errors.isEmpty ? nil : errors.joined(separator: " "))
+                    return (undone.journal, undone.errors.isEmpty ? nil : undone.errors.joined(separator: " "))
                 }
             } catch {
                 return (AwakeStore.readJournal(), error.localizedDescription)
@@ -213,6 +232,8 @@ final class AwakeController {
         closedLidProtected = false
         wasHot = false
         lastError = outcome.error
+        closedLid?.sessionEnded = reason
+        autoStartHeldBack = reason != .timer && !busyAgents.isEmpty
         writeStatus()
 
         if reason.sleepsClosedLid, !outcome.journal.sleepDisabledByUs {
@@ -315,15 +336,20 @@ final class AwakeController {
     }
 
     private func monitorTick() async {
-        guard let current = session else {
+        guard let saved = session else {
             stopMonitoring()
             return
         }
+        await lookAtAgents()
+        let current = await heldByBusyAgents(saved)
         let now = Date()
         if current.isExpired(at: now) {
             _ = await endSession(reason: .timer)
             return
         }
+        await reconcileLid()
+        await checkNetwork()
+        guard isActive else { return }
         let formatted = current.formattedRemaining(at: now)
         if formatted != countdownText {
             countdownText = formatted
@@ -422,6 +448,165 @@ final class AwakeController {
         }
     }
 
+    // MARK: - Agents
+
+    private func lookAtAgents() async {
+        let config = Preferences.currentAwakeConfig
+        let processes = await Task.detached(priority: .utility) { ProcessTable.read() }.value
+        busyAgents = activity.observe(processes: processes, names: config.agentNames, terminals: config.terminalNames, now: Date())
+    }
+
+    private func heldByBusyAgents(_ current: AwakeSession) async -> AwakeSession {
+        guard current.followsAgents, !busyAgents.isEmpty else { return current }
+        let held = current.heldByAgents(at: Date())
+        guard held != current else { return current }
+        await Task.detached(priority: .utility) {
+            try? AwakeStore.withLock { try? AwakeStore.writeSession(held) }
+        }.value
+        session = held
+        assertions.renew(timeout: held.remaining(at: Date()))
+        return held
+    }
+
+    /// While no session runs: starts one when agents begin working, if she asked for that, and notices a lid
+    /// that opened after the session ended behind it.
+    private func startWatchingAgents() {
+        agentWatch = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, !self.isActive else { continue }
+                await self.reconcileLid()
+                guard Preferences.currentAwakeConfig.startsWithAgents else { continue }
+                await self.lookAtAgents()
+                if self.busyAgents.isEmpty {
+                    self.autoStartHeldBack = false
+                } else if !self.autoStartHeldBack, !self.isActive {
+                    _ = await self.startFollowingAgents()
+                }
+            }
+        }
+    }
+
+    // MARK: - Lid
+
+    private func lidMayHaveMoved() {
+        lidSettling?.cancel()
+        lidSettling = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await self?.reconcileLid()
+        }
+    }
+
+    private func reconcileLid() async {
+        guard !isReconcilingLid, isActive || closedLid != nil || journal.hasLidChanges else { return }
+        isReconcilingLid = true
+        defer { isReconcilingLid = false }
+        let isClosed = await Task.detached(priority: .utility) { HardwareMonitor.isLidClosedWithoutExternalDisplay() }.value
+        if isClosed, closedLid == nil, isActive, closedLidProtected {
+            await lidDidClose()
+        } else if !isClosed, closedLid != nil || journal.hasLidChanges {
+            await lidDidOpen()
+        }
+    }
+
+    private func lidDidClose() async {
+        let config = Preferences.currentAwakeConfig
+        let now = Date()
+        let apps = RunningApps.withWindows()
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        lastReport = nil
+
+        let outcome: (battery: Int?, journal: AwakeJournal?) = await Task.detached(priority: .userInitiated) {
+            let battery = HardwareMonitor.readBattery().percent
+            let journal = try? AwakeStore.withLock { () -> AwakeJournal in
+                var diskJournal = AwakeStore.readJournal()
+                let targets = AppFreezer.targets(
+                    apps: apps, processes: ProcessTable.read(), policy: config.freeze, ownPID: ownPID, agentNames: config.agentNames
+                )
+                let mutes = config.muteOnLidClose && OutputMute.isMuted() == false
+                diskJournal.frozen = Array(Set(diskJournal.frozen).union(targets))
+                diskJournal.mutedByUs = diskJournal.mutedByUs || mutes
+                try AwakeStore.writeJournal(diskJournal)
+                if mutes { OutputMute.set(true) }
+                ProcessFreezer.pause(targets)
+                return diskJournal
+            }
+            if config.lockOnLidClose { ScreenLock.lockNow() }
+            return (battery, journal)
+        }.value
+
+        if let journal = outcome.journal { self.journal = journal }
+        closedLid = ClosedLid(
+            at: now, battery: outcome.battery,
+            networkDrops: handoff.drops, hotspotTime: handoff.hotspotTime(at: now), sessionEnded: nil
+        )
+        await evaluateFloors()
+    }
+
+    private func lidDidOpen() async {
+        let restored: (battery: Int?, journal: AwakeJournal?) = await Task.detached(priority: .userInitiated) {
+            let journal = try? AwakeStore.withLock { () -> AwakeJournal in
+                let undone = AwakeUndo.lidChanges(in: AwakeStore.readJournal())
+                try AwakeStore.writeJournal(undone)
+                return undone
+            }
+            return (HardwareMonitor.readBattery().percent, journal)
+        }.value
+        if let journal = restored.journal { self.journal = journal }
+
+        guard let closed = closedLid else { return }
+        closedLid = nil
+        let now = Date()
+        let report = ClosedLidReport(
+            closedAt: closed.at,
+            openedAt: now,
+            batteryAtClose: closed.battery,
+            batteryAtOpen: restored.battery,
+            networkDrops: handoff.drops - closed.networkDrops,
+            hotspotTime: handoff.hotspotTime(at: now) - closed.hotspotTime,
+            finishedAgents: activity.finished(since: closed.at, now: now),
+            endReason: closed.sessionEnded
+        )
+        guard report.isWorthTelling else { return }
+        lastReport = report
+        Notifier.post(title: "Screen Journal", body: report.summary(in: Preferences.currentLanguage))
+        writeStatus()
+    }
+
+    // MARK: - Network
+
+    private func checkNetwork() async {
+        guard isActive, !isCheckingNetwork else { return }
+        isCheckingNetwork = true
+        defer { isCheckingNetwork = false }
+        let config = Preferences.currentAwakeConfig
+        let home = handoff.homeToLookFor(at: Date())
+        let seen = await Task.detached(priority: .utility) {
+            NetworkObservation(
+                online: NetworkPath.shared.isOnline,
+                wifiOn: WiFi.isOn(),
+                network: WiFi.currentNetwork(),
+                lookedForHome: home != nil,
+                homeSignal: home.flatMap(WiFi.signal(of:))
+            )
+        }.value
+        let actions = handoff.observe(seen, hotspot: config.hotspotName, now: Date())
+        await Task.detached(priority: .utility) {
+            for action in actions {
+                switch action {
+                case .joinHotspot:
+                    guard let password = HotspotPassword.secret.read() else { continue }
+                    _ = WiFi.join(config.hotspotName, password: password)
+                case .returnHome(let name):
+                    WiFi.rejoinKnown(name)
+                case .nudgeAgents:
+                    if config.nudgesTmux { Tmux.nudgeMarkedPanes() }
+                }
+            }
+        }.value
+    }
+
     // MARK: - CLI IPC & Status
 
     private func startIPCListener() {
@@ -440,6 +625,8 @@ final class AwakeController {
                 switch action {
                 case "start":
                     result = await self.startSession(duration: seconds ?? AwakeSession.defaultDuration)
+                case "follow":
+                    result = await self.startFollowingAgents()
                 case "extend":
                     result = await self.extendSession(by: seconds ?? 1800)
                 case "stop":
@@ -472,6 +659,8 @@ final class AwakeController {
             sudoersReady: sudoersReady,
             lowPowerByUs: journal.lowPowerSetByUs,
             lastError: lastError,
+            busyAgents: busyAgents,
+            lastReport: lastReport,
             updatedAt: Date()
         )
         AwakeStore.writeStatus(snapshot)

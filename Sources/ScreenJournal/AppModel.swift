@@ -23,6 +23,16 @@ enum Preferences {
     static let awakeLowPowerFloor = "awakeLowPowerFloor"
     static let awakeEndFloor = "awakeEndFloor"
     static let awakeThermalRules = "awakeThermalRules"
+    static let awakeMuteOnLidClose = "awakeMuteOnLidClose"
+    static let awakeLockOnLidClose = "awakeLockOnLidClose"
+    static let awakeFreezeMode = "awakeFreezeMode"
+    static let awakeFrozenApps = "awakeFrozenApps"
+    static let awakeKeptApps = "awakeKeptApps"
+    static let awakeHotspotName = "awakeHotspotName"
+    static let awakeNudgeTmux = "awakeNudgeTmux"
+    static let awakeAgentNames = "awakeAgentNames"
+    static let awakeTerminalNames = "awakeTerminalNames"
+    static let awakeStartWithAgents = "awakeStartWithAgents"
     static let meetingsAutoDetect = "meetingsAutoDetect"
     static let meetingsLanguage = "meetingsLanguage"
     static let meetingsWords = "meetingsWords"
@@ -68,7 +78,19 @@ enum Preferences {
             lowPowerOnLidClose: d.object(forKey: awakeLowPowerOnLidClose) as? Bool ?? true,
             lowPowerFloor: d.object(forKey: awakeLowPowerFloor) as? Int ?? 40,
             endFloor: d.object(forKey: awakeEndFloor) as? Int ?? 10,
-            thermalRules: d.object(forKey: awakeThermalRules) as? Bool ?? true
+            thermalRules: d.object(forKey: awakeThermalRules) as? Bool ?? true,
+            muteOnLidClose: d.bool(forKey: awakeMuteOnLidClose),
+            lockOnLidClose: d.bool(forKey: awakeLockOnLidClose),
+            freeze: AwakeFreezePolicy(
+                mode: d.string(forKey: awakeFreezeMode).flatMap(AwakeFreezeMode.init(rawValue:)) ?? .listed,
+                frozenApps: d.stringArray(forKey: awakeFrozenApps) ?? [],
+                keptApps: d.stringArray(forKey: awakeKeptApps) ?? []
+            ),
+            hotspotName: d.string(forKey: awakeHotspotName) ?? "",
+            nudgesTmux: d.bool(forKey: awakeNudgeTmux),
+            agentNames: d.stringArray(forKey: awakeAgentNames) ?? [],
+            terminalNames: d.stringArray(forKey: awakeTerminalNames) ?? [],
+            startsWithAgents: d.bool(forKey: awakeStartWithAgents)
         )
     }
 
@@ -115,6 +137,11 @@ enum Preferences {
             dictationLanguage: DictationLanguage.default.rawValue, dictationMicrophone: "",
             awakeKeepDisplay: false, awakeLowPowerOnLidClose: true,
             awakeLowPowerFloor: 40, awakeEndFloor: 10, awakeThermalRules: true,
+            awakeMuteOnLidClose: true, awakeLockOnLidClose: false, awakeFreezeMode: AwakeFreezeMode.listed.rawValue,
+            awakeFrozenApps: AwakeFreezePolicy.defaultFrozenApps, awakeKeptApps: AwakeFreezePolicy.defaultKeptApps,
+            awakeHotspotName: "", awakeNudgeTmux: false,
+            awakeAgentNames: AgentActivity.defaultNames, awakeTerminalNames: AgentActivity.defaultTerminals,
+            awakeStartWithAgents: false,
             meetingsAutoDetect: true, meetingsLanguage: DictationLanguage.automatic.rawValue,
             meetingsWords: [String](), meetingsMicrophone: "",
             meetingsAudioRetentionDays: 30, meetingsMutedApps: [String](),
@@ -408,7 +435,7 @@ final class AppModel {
     /// Sorts the recent week's finished sessions, on the first tick and then hourly, once a key is saved.
     /// What fails stays unsorted and is asked again next time.
     private func sortIfDue() {
-        guard !isSorting, Date().timeIntervalSince(lastSort) > 3600, let gateway = DecisionGateway.configured() else { return }
+        guard !isSorting, Date().timeIntervalSince(lastSort) > 3600, !NetworkPath.shared.isExpensive, let gateway = DecisionGateway.configured() else { return }
         runSort(gateway: gateway)
     }
 

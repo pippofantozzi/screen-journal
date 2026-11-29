@@ -92,7 +92,7 @@ enum AudioInputs {
         return value.takeRetainedValue() as String
     }
 
-    private static func address(
+    static func address(
         _ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
     ) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)

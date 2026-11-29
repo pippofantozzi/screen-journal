@@ -24,6 +24,10 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocationUsageDescription</key>
+	<string>macOS shares Wi-Fi network names only with Location access. Keep Awake uses the name to return from your phone's hotspot to your Wi-Fi. Your location is never read.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>macOS shares Wi-Fi network names only with Location access. Keep Awake uses the name to return from your phone's hotspot to your Wi-Fi. Your location is never read.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictation sends what you say to an AI that keeps nothing, then types the text where your cursor is.</string>
 	<key>NSScreenCaptureUsageDescription</key>

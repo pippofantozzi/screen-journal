@@ -53,6 +53,10 @@ struct MenuContent: View {
             Text(awakeLine)
         }
 
+        if let report = awake.lastReport {
+            Text(report.summary(in: language))
+        }
+
         if let error = awake.lastError {
             Text(error)
         }
@@ -119,6 +123,10 @@ struct MenuContent: View {
             }
         } else {
             Menu(language("Keep Awake")) {
+                Button(language("While Agents Work")) {
+                    Task { _ = await awake.startFollowingAgents() }
+                }
+                Divider()
                 Button(language("30 Minutes")) {
                     Task { _ = await awake.startSession(duration: 30 * 60) }
                 }
@@ -140,6 +148,9 @@ struct MenuContent: View {
 
     private var awakeLine: String? {
         guard let session = awake.session else { return nil }
+        if session.followsAgents, !awake.busyAgents.isEmpty {
+            return language("Awake · %@ working", awake.busyAgents.joined(separator: ", "))
+        }
         let until = session.endsAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale))
         return language("Awake · %@ left (until %@)", awake.countdownText, until)
     }

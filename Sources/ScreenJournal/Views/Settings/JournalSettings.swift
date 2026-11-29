@@ -38,18 +38,7 @@ struct JournalSettings: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(language("Excluded apps"))
-                        Spacer()
-                        Button(language("Add App…"), action: pickApp)
-                    }
-                    if !excludedApps.isEmpty {
-                        FlowLayout(spacing: 6) {
-                            ForEach(excludedApps, id: \.self) { appChip($0) }
-                        }
-                    }
-                }
+                AppChips(title: language("Excluded apps"), apps: $excludedApps)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(language("Private window keywords"))
                     if !excludedKeywords.isEmpty {
@@ -108,23 +97,6 @@ struct JournalSettings: View {
         .onChange(of: excludedKeywords) { UserDefaults.standard.set(excludedKeywords, forKey: Preferences.excludedKeywords) }
     }
 
-    private func appChip(_ bundleID: String) -> some View {
-        let name = appName(for: bundleID)
-        return HStack(spacing: 4) {
-            Text(name)
-            Button { withAnimation { excludedApps.removeAll { $0 == bundleID } } } label: {
-                Image(systemName: "xmark").font(.caption2.weight(.semibold))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel(language("Delete %@", name))
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(Color.secondary.opacity(0.18)))
-        .help(bundleID)
-    }
-
     private func keywordChip(_ keyword: String) -> some View {
         HStack(spacing: 4) {
             Text(keyword)
@@ -138,26 +110,6 @@ struct JournalSettings: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
         .background(Capsule().fill(Color.secondary.opacity(0.18)))
-    }
-
-    private func appName(for bundleID: String) -> String {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return FileManager.default.displayName(atPath: url.path)
-        }
-        return bundleID.split(separator: ".").last.map(String.init) ?? bundleID
-    }
-
-    private func pickApp() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.directoryURL = URL(filePath: "/Applications")
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            guard let bundleID = Bundle(url: url)?.bundleIdentifier, !excludedApps.contains(bundleID) else { continue }
-            withAnimation { excludedApps.append(bundleID) }
-        }
     }
 
     private func addKeyword() {

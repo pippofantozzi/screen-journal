@@ -5,21 +5,38 @@ public struct AwakeSession: Codable, Equatable, Sendable {
     public let startedAt: Date
     public let endsAt: Date
     public let keepDisplayAwake: Bool
+    /// Its end keeps moving ahead of working agents, so it lasts until they have been idle for `agentIdleGrace`.
+    public let followsAgents: Bool
 
     public static let maxDuration: TimeInterval = 30 * 24 * 3600
     public static let defaultDuration: TimeInterval = 4 * 3600
+    public static let agentIdleGrace: TimeInterval = 10 * 60
     public static let presets: [TimeInterval] = [1800, 3600, 7200, 14400, 28800]
     public static let extendPresets: [TimeInterval] = [1800, 3600, 7200]
 
-    public init(startedAt: Date, endsAt: Date, keepDisplayAwake: Bool = false) {
+    public init(startedAt: Date, endsAt: Date, keepDisplayAwake: Bool = false, followsAgents: Bool = false) {
         self.startedAt = startedAt
         self.endsAt = endsAt
         self.keepDisplayAwake = keepDisplayAwake
+        self.followsAgents = followsAgents
+    }
+
+    /// Sessions saved before `followsAgents` existed still resume after an update.
+    public init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        startedAt = try saved.decode(Date.self, forKey: .startedAt)
+        endsAt = try saved.decode(Date.self, forKey: .endsAt)
+        keepDisplayAwake = try saved.decodeIfPresent(Bool.self, forKey: .keepDisplayAwake) ?? false
+        followsAgents = try saved.decodeIfPresent(Bool.self, forKey: .followsAgents) ?? false
     }
 
     public static func start(duration: TimeInterval, now: Date, keepDisplayAwake: Bool = false) -> AwakeSession {
         let clamped = min(max(60, duration), maxDuration)
         return AwakeSession(startedAt: now, endsAt: now.addingTimeInterval(clamped), keepDisplayAwake: keepDisplayAwake)
+    }
+
+    public static func followingAgents(now: Date, keepDisplayAwake: Bool = false) -> AwakeSession {
+        AwakeSession(startedAt: now, endsAt: now.addingTimeInterval(agentIdleGrace), keepDisplayAwake: keepDisplayAwake, followsAgents: true)
     }
 
     public func remaining(at now: Date) -> TimeInterval {
@@ -33,12 +50,21 @@ public struct AwakeSession: Codable, Equatable, Sendable {
     public func extended(by seconds: TimeInterval, now: Date) -> AwakeSession {
         let base = max(endsAt, now)
         let cap = now.addingTimeInterval(Self.maxDuration)
-        let nextEnd = min(base.addingTimeInterval(max(0, seconds)), cap)
-        return AwakeSession(startedAt: startedAt, endsAt: nextEnd, keepDisplayAwake: keepDisplayAwake)
+        return ending(at: min(base.addingTimeInterval(max(0, seconds)), cap))
+    }
+
+    /// Agents are working now: the session lasts at least one idle grace longer, within the longest session allowed.
+    public func heldByAgents(at now: Date) -> AwakeSession {
+        let cap = startedAt.addingTimeInterval(Self.maxDuration)
+        return ending(at: max(endsAt, min(now.addingTimeInterval(Self.agentIdleGrace), cap)))
     }
 
     public func withDisplayAwake(_ keepDisplayAwake: Bool) -> AwakeSession {
-        AwakeSession(startedAt: startedAt, endsAt: endsAt, keepDisplayAwake: keepDisplayAwake)
+        AwakeSession(startedAt: startedAt, endsAt: endsAt, keepDisplayAwake: keepDisplayAwake, followsAgents: followsAgents)
+    }
+
+    private func ending(at end: Date) -> AwakeSession {
+        AwakeSession(startedAt: startedAt, endsAt: end, keepDisplayAwake: keepDisplayAwake, followsAgents: followsAgents)
     }
 
     /// Compact remaining time for the menu bar: "2d 4h", "1h 42m", "45m", "<1m".
@@ -74,19 +100,47 @@ public struct AwakeSession: Codable, Equatable, Sendable {
     }
 }
 
-/// Persisted ownership journal for privileged pmset changes so crash recovery and the backstop
+/// A process Screen Journal paused, with its start time so a recycled pid is never resumed by mistake.
+public struct FrozenProcess: Codable, Equatable, Hashable, Sendable {
+    public let pid: Int32
+    public let startedAt: Int
+
+    public init(pid: Int32, startedAt: Int) {
+        self.pid = pid
+        self.startedAt = startedAt
+    }
+}
+
+/// Persisted ownership journal, written before each change, so quit, crash recovery and the backstop
 /// undo only what Screen Journal changed.
 public struct AwakeJournal: Codable, Equatable, Sendable {
     public var sleepDisabledByUs: Bool
     public var lowPowerSetByUs: Bool
+    public var mutedByUs: Bool
+    public var frozen: [FrozenProcess]
 
-    public init(sleepDisabledByUs: Bool = false, lowPowerSetByUs: Bool = false) {
+    public init(sleepDisabledByUs: Bool = false, lowPowerSetByUs: Bool = false, mutedByUs: Bool = false, frozen: [FrozenProcess] = []) {
         self.sleepDisabledByUs = sleepDisabledByUs
         self.lowPowerSetByUs = lowPowerSetByUs
+        self.mutedByUs = mutedByUs
+        self.frozen = frozen
+    }
+
+    /// Journals written before lid-close changes existed still decode after an update.
+    public init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        sleepDisabledByUs = try saved.decodeIfPresent(Bool.self, forKey: .sleepDisabledByUs) ?? false
+        lowPowerSetByUs = try saved.decodeIfPresent(Bool.self, forKey: .lowPowerSetByUs) ?? false
+        mutedByUs = try saved.decodeIfPresent(Bool.self, forKey: .mutedByUs) ?? false
+        frozen = try saved.decodeIfPresent([FrozenProcess].self, forKey: .frozen) ?? []
+    }
+
+    public var hasLidChanges: Bool {
+        mutedByUs || !frozen.isEmpty
     }
 
     public var isDirty: Bool {
-        sleepDisabledByUs || lowPowerSetByUs
+        sleepDisabledByUs || lowPowerSetByUs || hasLidChanges
     }
 }
 
@@ -103,13 +157,15 @@ public enum AwakeEndReason: String, Codable, Equatable, Sendable {
     case quit
     case batteryFloor
     case thermalCritical
+    /// Seriously hot while closed on battery: a Mac in a bag cannot cool.
+    case closedLidHeat
     case backstop
     case startFailed
 
     /// Timer and safety-floor ends ask a closed laptop to sleep once sleep is re-enabled.
     public var sleepsClosedLid: Bool {
         switch self {
-        case .timer, .batteryFloor, .thermalCritical: true
+        case .timer, .batteryFloor, .thermalCritical, .closedLidHeat: true
         case .user, .quit, .backstop, .startFailed: false
         }
     }
@@ -121,19 +177,44 @@ public struct AwakeConfig: Equatable, Sendable {
     public var lowPowerFloor: Int
     public var endFloor: Int
     public var thermalRules: Bool
+    public var muteOnLidClose: Bool
+    public var lockOnLidClose: Bool
+    public var freeze: AwakeFreezePolicy
+    /// Empty when she has no hotspot to fall back on.
+    public var hotspotName: String
+    public var nudgesTmux: Bool
+    public var agentNames: [String]
+    public var terminalNames: [String]
+    public var startsWithAgents: Bool
 
     public init(
         keepDisplayAwake: Bool = false,
         lowPowerOnLidClose: Bool = true,
         lowPowerFloor: Int = 40,
         endFloor: Int = 10,
-        thermalRules: Bool = true
+        thermalRules: Bool = true,
+        muteOnLidClose: Bool = true,
+        lockOnLidClose: Bool = false,
+        freeze: AwakeFreezePolicy = AwakeFreezePolicy(),
+        hotspotName: String = "",
+        nudgesTmux: Bool = false,
+        agentNames: [String] = AgentActivity.defaultNames,
+        terminalNames: [String] = AgentActivity.defaultTerminals,
+        startsWithAgents: Bool = false
     ) {
         self.keepDisplayAwake = keepDisplayAwake
         self.lowPowerOnLidClose = lowPowerOnLidClose
         self.lowPowerFloor = lowPowerFloor
         self.endFloor = endFloor
         self.thermalRules = thermalRules
+        self.muteOnLidClose = muteOnLidClose
+        self.lockOnLidClose = lockOnLidClose
+        self.freeze = freeze
+        self.hotspotName = hotspotName
+        self.nudgesTmux = nudgesTmux
+        self.agentNames = agentNames
+        self.terminalNames = terminalNames
+        self.startsWithAgents = startsWithAgents
     }
 }
 
@@ -156,6 +237,9 @@ public enum AwakeFloorRules {
     ) -> [AwakeFloorAction] {
         if config.thermalRules && thermal == .critical {
             return [.endSession(.thermalCritical)]
+        }
+        if config.thermalRules && thermal == .serious && lidClosed && !isCharging {
+            return [.endSession(.closedLidHeat)]
         }
         if !isCharging, let percent = batteryPercent, config.endFloor > 0, percent <= config.endFloor {
             return [.endSession(.batteryFloor)]
@@ -272,6 +356,8 @@ public struct AwakeStatusSnapshot: Codable, Equatable, Sendable {
     public let sudoersReady: Bool
     public let lowPowerByUs: Bool
     public let lastError: String?
+    public let busyAgents: [String]
+    public let lastReport: ClosedLidReport?
     public let updatedAt: Date
 
     public init(
@@ -282,6 +368,8 @@ public struct AwakeStatusSnapshot: Codable, Equatable, Sendable {
         sudoersReady: Bool,
         lowPowerByUs: Bool,
         lastError: String?,
+        busyAgents: [String],
+        lastReport: ClosedLidReport?,
         updatedAt: Date
     ) {
         self.pid = pid
@@ -291,12 +379,16 @@ public struct AwakeStatusSnapshot: Codable, Equatable, Sendable {
         self.sudoersReady = sudoersReady
         self.lowPowerByUs = lowPowerByUs
         self.lastError = lastError
+        self.busyAgents = busyAgents
+        self.lastReport = lastReport
         self.updatedAt = updatedAt
     }
 }
 
 public enum AwakeCLICommand: Equatable, Sendable {
     case start(seconds: TimeInterval)
+    case follow
+    case nudge(Bool)
     case extend(seconds: TimeInterval)
     case stop
     case status(json: Bool)
@@ -308,9 +400,11 @@ public enum AwakeCLIParser {
     public static let usage = """
     Usage:
       ScreenJournal awake start <duration>    # e.g. 30m, 2h, 1h30m, 1d, or seconds (7200)
+      ScreenJournal awake start agents        # stay awake until agents and terminal work go idle
       ScreenJournal awake extend <duration>   # add time to an active session
       ScreenJournal awake stop                # end the active session and restore sleep
       ScreenJournal awake status [--json]     # show active session and protection status
+      ScreenJournal awake nudge <on|off>      # in a tmux pane: type "continue" here after a network outage
       ScreenJournal awake backstop            # recovery check run by launchd
     """
 
@@ -322,9 +416,16 @@ public enum AwakeCLIParser {
         switch first {
         case "--help", "-h", "help":
             return .success(.help(usage))
+        case "start" where rest == ["agents"]:
+            return .success(.follow)
+        case "nudge":
+            guard rest == ["on"] || rest == ["off"] else {
+                return .failure(.init(message: "awake nudge takes on or off.\n\n\(usage)"))
+            }
+            return .success(.nudge(rest == ["on"]))
         case "start":
             guard rest.count == 1, let seconds = parseDuration(rest[0]), seconds >= 60 else {
-                return .failure(.init(message: "awake start takes a duration of at least 1m (e.g. 30m, 2h, 1h30m, 7200).\n\n\(usage)"))
+                return .failure(.init(message: "awake start takes a duration of at least 1m (e.g. 30m, 2h, 1h30m, 7200), or agents.\n\n\(usage)"))
             }
             return .success(.start(seconds: min(seconds, AwakeSession.maxDuration)))
         case "extend":

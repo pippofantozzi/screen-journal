@@ -89,7 +89,7 @@ public enum JournalCommand: Equatable, Sendable {
       ScreenJournal dictate --audio <file.wav> [--selection <text>] [--word <name> …] [--language portuguese|english|automatic]
       ScreenJournal whatsapp [--chat <name>] [--last 200] [--out <folder>]
       ScreenJournal polish --text <message> [--word <name> …]
-      ScreenJournal awake <start|extend|stop|status|backstop>
+      ScreenJournal awake <start|extend|stop|status|nudge|backstop>
       ScreenJournal meetings list
       ScreenJournal meetings show <id>
       ScreenJournal meetings process --audio <file> [--mono] [--title <title>] [--language portuguese|english|automatic]

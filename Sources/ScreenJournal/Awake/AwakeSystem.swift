@@ -15,76 +15,14 @@ enum PmsetBridge {
     private static let sudoPath = "/usr/bin/sudo"
     private static let pmsetPath = "/usr/bin/pmset"
 
-    struct CommandOutput: Sendable {
-        let status: Int32
-        let stdout: String
-        let stderr: String
-        var succeeded: Bool { status == 0 }
-    }
-
-    /// Runs a short-lived system command synchronously with a bounded timeout.
-    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 15) -> CommandOutput {
-        let process = Process()
-        process.executableURL = URL(filePath: executable)
-        process.arguments = arguments
-
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        process.standardInput = FileHandle.nullDevice
-
-        final class DataBox: @unchecked Sendable {
-            var data = Data()
-        }
-        let outBox = DataBox()
-        let errBox = DataBox()
-        let group = DispatchGroup()
-
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            outBox.data = outPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-
-        do {
-            try process.run()
-        } catch {
-            return CommandOutput(status: -1, stdout: "", stderr: error.localizedDescription)
-        }
-
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
-            usleep(25_000)
-        }
-        if process.isRunning {
-            process.terminate()
-            let grace = Date().addingTimeInterval(2.0)
-            while process.isRunning && Date() < grace {
-                usleep(25_000)
-            }
-            return CommandOutput(status: -1, stdout: "", stderr: "Command timed out: \(executable)")
-        }
-
-        group.wait()
-        let stdout = String(data: outBox.data, encoding: .utf8) ?? ""
-        let stderr = String(data: errBox.data, encoding: .utf8) ?? ""
-        return CommandOutput(status: process.terminationStatus, stdout: stdout, stderr: stderr)
-    }
-
     /// Non-destructive check for whether passwordless sudoers allows `pmset -a disablesleep 1`.
     static func isPasswordlessSudoAvailable() -> Bool {
-        run(sudoPath, ["-n", "-l", pmsetPath, "-a", "disablesleep", "1"], timeout: 5).succeeded
+        Command.run(sudoPath, ["-n", "-l", pmsetPath, "-a", "disablesleep", "1"], timeout: 5).succeeded
     }
 
     static func setSleepDisabled(_ disabled: Bool) throws {
         let value = disabled ? "1" : "0"
-        let out = run(sudoPath, ["-n", pmsetPath, "-a", "disablesleep", value])
+        let out = Command.run(sudoPath, ["-n", pmsetPath, "-a", "disablesleep", value])
         guard out.succeeded else {
             let detail = out.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw PmsetError(message: detail.isEmpty ? "pmset disablesleep \(value) failed (exit \(out.status))." : detail)
@@ -92,7 +30,7 @@ enum PmsetBridge {
     }
 
     static func isSleepDisabled() throws -> Bool {
-        let out = run(pmsetPath, ["-g"])
+        let out = Command.run(pmsetPath, ["-g"])
         guard out.succeeded, let disabled = PmsetParser.readSleepDisabled(out.stdout) else {
             throw PmsetError(message: "Couldn't read SleepDisabled from pmset -g.")
         }
@@ -101,7 +39,7 @@ enum PmsetBridge {
 
     static func setLowPowerMode(_ on: Bool) throws {
         let value = on ? "1" : "0"
-        let out = run(sudoPath, ["-n", pmsetPath, "-b", "lowpowermode", value])
+        let out = Command.run(sudoPath, ["-n", pmsetPath, "-b", "lowpowermode", value])
         guard out.succeeded else {
             let detail = out.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw PmsetError(message: detail.isEmpty ? "pmset lowpowermode \(value) failed (exit \(out.status))." : detail)
@@ -109,7 +47,7 @@ enum PmsetBridge {
     }
 
     static func isLowPowerModeOn() throws -> Bool? {
-        let out = run(pmsetPath, ["-g", "custom"])
+        let out = Command.run(pmsetPath, ["-g", "custom"])
         guard out.succeeded else {
             throw PmsetError(message: "Couldn't read pmset -g custom.")
         }
@@ -328,13 +266,13 @@ enum AwakeBackstopAgent {
         }
 
         let domain = "gui/\(getuid())"
-        _ = PmsetBridge.run("/bin/launchctl", ["bootout", "\(domain)/\(label)"], timeout: 5)
-        _ = PmsetBridge.run("/bin/launchctl", ["bootstrap", domain, plistURL.path], timeout: 5)
+        _ = Command.run("/bin/launchctl", ["bootout", "\(domain)/\(label)"], timeout: 5)
+        _ = Command.run("/bin/launchctl", ["bootstrap", domain, plistURL.path], timeout: 5)
     }
 
     static func disarm() {
         let domain = "gui/\(getuid())"
-        _ = PmsetBridge.run("/bin/launchctl", ["bootout", "\(domain)/\(label)"], timeout: 5)
+        _ = Command.run("/bin/launchctl", ["bootout", "\(domain)/\(label)"], timeout: 5)
         try? FileManager.default.removeItem(at: plistURL)
     }
 }

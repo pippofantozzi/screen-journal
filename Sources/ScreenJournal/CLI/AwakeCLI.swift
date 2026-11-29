@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import JournalCore
 
-/// CLI bridge for `ScreenJournal awake <start|extend|stop|status|backstop>`.
+/// CLI bridge for `ScreenJournal awake <start|extend|stop|status|nudge|backstop>`.
 enum AwakeCLI {
     static func run(arguments: [String]) -> Int32 {
         switch AwakeCLIParser.parse(subcommandArguments: arguments) {
@@ -11,6 +11,10 @@ enum AwakeCLI {
             return 0
         case .success(.start(let seconds)):
             return sendCommand(action: "start", seconds: seconds)
+        case .success(.follow):
+            return sendCommand(action: "follow", seconds: nil)
+        case .success(.nudge(let on)):
+            return markPane(on: on)
         case .success(.extend(let seconds)):
             return sendCommand(action: "extend", seconds: seconds)
         case .success(.stop):
@@ -62,15 +66,27 @@ enum AwakeCLI {
         if status.active, let session = status.session {
             let remaining = session.formattedRemaining(at: Date())
             let mode = status.closedLidProtected ? "closed-lid protected" : "lid-open only"
-            print("Keep Awake: active (\(remaining) left, \(mode))")
+            let length = session.followsAgents ? "while agents work" : "\(remaining) left"
+            print("Keep Awake: active (\(length), \(mode))")
             if session.keepDisplayAwake { print("Display: staying on & unlocked") }
             if status.lowPowerByUs { print("Low Power Mode: active (managed)") }
         } else {
             print("Keep Awake: idle (closed-lid sudoers: \(status.sudoersReady ? "ready" : "not configured"))")
         }
+        if !status.busyAgents.isEmpty { print("Agents working: \(status.busyAgents.joined(separator: ", "))") }
+        if let report = status.lastReport { print("Last closed lid: \(report.summary(in: .english))") }
         if let err = status.lastError {
             print("Warning: \(err)")
         }
+        return 0
+    }
+
+    private static func markPane(on: Bool) -> Int32 {
+        guard let pane = ProcessInfo.processInfo.environment["TMUX_PANE"], Tmux.mark(pane: pane, on: on) else {
+            FileHandle.standardError.write(Data("Run this inside the tmux pane to nudge.\n".utf8))
+            return 1
+        }
+        print(on ? "This pane will be told to continue after a network outage." : "This pane will no longer be nudged.")
         return 0
     }
 
@@ -140,23 +156,15 @@ enum AwakeCLI {
         do {
             try AwakeStore.withLock(timeout: 5.0) {
                 let session = AwakeStore.readSession()
-                var journal = AwakeStore.readJournal()
 
                 // Leave a healthy, unexpired session alone while the app is alive.
                 if let session, !session.isExpired(at: Date()), runningApp() != nil {
                     return
                 }
 
-                // Restore any pmset changes Screen Journal owns.
-                if journal.sleepDisabledByUs {
-                    try PmsetBridge.setSleepDisabled(false)
-                    journal.sleepDisabledByUs = false
-                }
-                if journal.lowPowerSetByUs {
-                    try PmsetBridge.setLowPowerMode(false)
-                    journal.lowPowerSetByUs = false
-                }
-                try AwakeStore.writeJournal(journal)
+                let undone = AwakeUndo.everything(in: AwakeStore.readJournal())
+                try AwakeStore.writeJournal(undone.journal)
+                guard undone.errors.isEmpty else { throw PmsetError(message: undone.errors.joined(separator: " ")) }
                 AwakeStore.removeSession()
                 AwakeBackstopAgent.disarm()
             }
