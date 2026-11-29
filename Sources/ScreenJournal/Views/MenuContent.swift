@@ -43,32 +43,46 @@ struct MenuContent: View {
     private var meetings: MeetingController { windows.meetings }
 
     var body: some View {
-        Text(headline)
-
-        if meetings.isRecording {
-            Text(language("Recording Meeting · %@", meetings.recordingClockText))
-        }
-
-        if let awakeLine {
-            Text(awakeLine)
-        }
-
-        if let report = awake.lastReport {
-            Text(report.summary(in: language))
-        }
-
-        if let error = awake.lastError {
-            Text(error)
-        }
-
-        if model.status == .needsScreenAccess {
-            Button(language("Turn Screen Access Back On…")) { windows.showOnboarding(at: .screenAccess) }
-        }
-
+        journalSection
         Divider()
+        meetingSection
+        Divider()
+        awakeSection
+        Divider()
+        Button(language("Settings…")) { windows.showSettings() }
+            .keyboardShortcut(",")
+        if model.updater.isAvailable {
+            Button(language("Check for Updates…"), action: model.updater.checkForUpdates)
+        }
+        Button(language("Quit Screen Journal")) { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
 
+    @ViewBuilder
+    private var journalSection: some View {
+        if model.status == .paused {
+            Button(language("%@ · Resume", pausedLine)) { model.resume() }
+        } else {
+            Text(headline)
+            if model.status == .needsScreenAccess {
+                Button(language("Turn Screen Access Back On…")) { windows.showOnboarding(at: .screenAccess) }
+            }
+            if model.pausedUntil == nil {
+                Menu(language("Pause")) {
+                    Button(language("For 15 Minutes")) { model.pause(for: 15 * 60) }
+                    Button(language("For 1 Hour")) { model.pause(for: 60 * 60) }
+                    Button(language("Until I Resume")) { model.pause(for: nil) }
+                }
+            } else {
+                Button(language("Resume")) { model.resume() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var meetingSection: some View {
         if meetings.isRecording {
-            Button(language("Stop Recording")) {
+            Button(language("Stop Recording · %@", meetings.recordingClockText)) {
                 Task { await meetings.stopRecordingAndProcess() }
             }
         } else {
@@ -77,39 +91,21 @@ struct MenuContent: View {
             }
         }
         Button(language("Meetings…")) { windows.showMeetings() }
+    }
 
-        Divider()
-
-        if model.pausedUntil == nil {
-            Menu(language("Pause")) {
-                Button(language("For 15 Minutes")) { model.pause(for: 15 * 60) }
-                Button(language("For 1 Hour")) { model.pause(for: 60 * 60) }
-                Button(language("Until I Resume")) { model.pause(for: nil) }
-            }
-        } else {
-            Button(language("Resume")) { model.resume() }
-        }
-
+    @ViewBuilder
+    private var awakeSection: some View {
         awakeMenu
-
-        Divider()
-
-        Button(language("Settings…")) { windows.showSettings() }
-            .keyboardShortcut(",")
-        if model.updater.isAvailable {
-            Button(language("Check for Updates…"), action: model.updater.checkForUpdates)
+        if let error = awake.lastError {
+            Text(error)
         }
-
-        Divider()
-
-        Button(language("Quit Screen Journal")) { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
     }
 
     @ViewBuilder
     private var awakeMenu: some View {
         if awake.isActive {
             Menu(language("Keep Awake · %@", awake.countdownText)) {
+                awakeStatus
                 Button(language("Extend +30 Minutes")) {
                     Task { _ = await awake.extendSession(by: 30 * 60) }
                 }
@@ -126,6 +122,7 @@ struct MenuContent: View {
             }
         } else {
             Menu(language("Keep Awake")) {
+                awakeStatus
                 Button(language("While Agents Work")) {
                     Task { _ = await awake.startFollowingAgents() }
                 }
@@ -146,6 +143,19 @@ struct MenuContent: View {
                     Task { _ = await awake.startSession(duration: 8 * 60 * 60) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var awakeStatus: some View {
+        if let awakeLine {
+            Text(awakeLine)
+        }
+        if let report = awake.lastReport {
+            Text(report.summary(in: language))
+        }
+        if awakeLine != nil || awake.lastReport != nil {
+            Divider()
         }
     }
 
