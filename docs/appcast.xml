@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.15.0</title>
+      <description><![CDATA[Keep Awake now follows your agents and terminals, joins your phone's hotspot when Wi-Fi drops and returns home after, and mutes, locks and pauses chosen apps while the lid is closed.]]></description>
+      <pubDate>Sat, 28 Nov 2026 22:43:11 -0300</pubDate>
+      <sparkle:version>55</sparkle:version>
+      <sparkle:shortVersionString>0.15.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.15.0/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="tlgOOOur59zepzvj7PFVDRh0dM6mCn0pzly58tUhROo6KnnWwAyigLhaIFQsbHs0hj8S1r2KpEYH6odxX3Q6CA==" length="6280324"/>
+    </item>
+    <item>
       <title>0.14.1</title>
       <description><![CDATA[Meetings now have their own transcription language (defaulting to Automatic), bias words, and microphone settings separate from Dictation, plus one-click Re-transcribe in another language.]]></description>
       <pubDate>Sat, 28 Nov 2026 12:59:48 -0300</pubDate>
