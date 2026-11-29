@@ -1,3 +1,4 @@
+import AppKit
 import Sparkle
 
 /// Sparkle, only when the bundle is configured with a feed (release builds).
@@ -14,5 +15,8 @@ final class Updater {
 
     var isAvailable: Bool { controller != nil }
 
-    func checkForUpdates() { controller?.checkForUpdates(nil) }
+    func checkForUpdates() {
+        NSApp.activate(ignoringOtherApps: true)
+        controller?.checkForUpdates(nil)
+    }
 }

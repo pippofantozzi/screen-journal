@@ -96,6 +96,9 @@ struct MenuContent: View {
 
         Button(language("Settings…")) { windows.showSettings() }
             .keyboardShortcut(",")
+        if model.updater.isAvailable {
+            Button(language("Check for Updates…"), action: model.updater.checkForUpdates)
+        }
 
         Divider()
 
