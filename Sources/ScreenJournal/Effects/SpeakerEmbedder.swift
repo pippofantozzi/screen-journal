@@ -4,7 +4,7 @@ import Foundation
 import JournalCore
 
 /// On-device WeSpeaker-ResNet34-LM CoreML speaker embedder running on Apple Neural Engine / GPU / CPU.
-/// Zero external package dependencies: auto-downloads the 13.3 MB MIT-licensed float16 `.mlmodelc` on first use.
+/// Zero external package dependencies: the 13.3 MB MIT-licensed float16 `.mlmodelc` ships in the app; dev builds download it on first use.
 actor SpeakerEmbedder {
     static let shared = SpeakerEmbedder()
 
@@ -15,7 +15,7 @@ actor SpeakerEmbedder {
         "analytics/coremldata.bin",
         "weights/weight.bin",
     ]
-    private static let baseRemoteURL = "https://huggingface.co/aufklarer/WeSpeaker-ResNet34-LM-CoreML/resolve/main/wespeaker.mlmodelc/"
+    private static let baseRemoteURL = "https://huggingface.co/aufklarer/WeSpeaker-ResNet34-LM-CoreML/resolve/b358f33f9e268a15aaf4aae0d4e747b82a8499e6/wespeaker.mlmodelc/"
     private static let melBuckets = [20, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000]
 
     private var cachedModel: MLModel?

@@ -16,8 +16,8 @@ enum AudioProcessMonitor {
         systemLevel: Float = 0
     ) -> MeetingProbe {
         let activeApps = activeAudioApps()
-        let activeBrowserPIDs = Set(activeApps.filter { MeetingDetector.browserBundles.contains($0.bundleID) }.map(\.pid))
-        let windows = visibleWindows(resolvingPlaceFor: activeBrowserPIDs)
+        let browsersUsingTheMic = Set(activeApps.filter { $0.isInputRunning && MeetingDetector.browserBundles.contains($0.bundleID) }.map(\.pid))
+        let windows = visibleWindows(resolvingPlaceFor: browsersUsingTheMic)
         return MeetingProbe(
             now: Date(),
             activeAudioApps: activeApps,

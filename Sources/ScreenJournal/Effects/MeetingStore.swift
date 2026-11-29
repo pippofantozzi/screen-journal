@@ -19,6 +19,10 @@ struct MeetingStore: Sendable {
     func transcriptURL(for id: String) -> URL { meetingDir(id).appending(path: "transcript.md") }
     func notesURL(for id: String) -> URL { meetingDir(id).appending(path: "notes.md") }
     func clipURL(filename: String) -> URL { clipsDir.appending(path: filename) }
+    func chunkURL(_ key: TranscriptChunkKey, meetingID: String) -> URL { chunksDir(for: meetingID).appending(path: key.filename) }
+    private func chunksDir(for id: String) -> URL { meetingDir(id).appending(path: "chunks") }
+
+    private static let peopleWriter = NSLock()
 
     // MARK: People
 
@@ -29,10 +33,42 @@ struct MeetingStore: Sendable {
         return decoded
     }
 
-    func savePeople(_ directory: PeopleDirectory) throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let data = try directory.encode()
-        try data.write(to: peopleURL, options: .atomic)
+    /// The only way `people.json` is written: the change is applied to what is on disk right now, never to a stale copy.
+    @discardableResult
+    func updatePeople(_ change: (PeopleDirectory) -> PeopleDirectory) -> Result<PeopleDirectory, LabelError> {
+        Self.peopleWriter.withLock {
+            let current = loadPeople()
+            let updated = change(current)
+            guard updated != current else { return .success(current) }
+            do {
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                try updated.encode().write(to: peopleURL, options: .atomic)
+                return .success(updated)
+            } catch {
+                return .failure(LabelError(message: error.localizedDescription))
+            }
+        }
+    }
+
+    /// Cuts the speaker's cleanest stretch out of the meeting audio and files it as the person's voice clip.
+    func saveVoiceClip(of slot: SpeakerSlot, in record: MeetingRecord, for personID: UUID) async -> Result<String, LabelError> {
+        guard let audioFilename = record.audioFilename, let range = slot.voiceClipRange else {
+            return .failure(LabelError(message: "No audio of this speaker to keep."))
+        }
+        let clipFilename = "\(personID.uuidString).m4a"
+        do {
+            let decoded = try await MeetingAudioCodec.readAudio(at: audioURL(for: record.id, filename: audioFilename))
+            let track = record.isStereoDualTrack && decoded.isStereo ? decoded.right : decoded.channel(.monoMix)
+            let first = max(0, Int(range.lowerBound * Double(decoded.sampleRate)))
+            let last = min(track.count, Int(range.upperBound * Double(decoded.sampleRate)))
+            guard last - first > decoded.sampleRate else {
+                return .failure(LabelError(message: "Too little audio of this speaker to keep."))
+            }
+            try await MeetingAudioCodec.writeM4A(samples: track[first..<last], to: clipURL(filename: clipFilename), sampleRate: decoded.sampleRate)
+            return .success(clipFilename)
+        } catch {
+            return .failure(LabelError(message: error.localizedDescription))
+        }
     }
 
     func deleteClip(filename: String?) {
@@ -80,6 +116,20 @@ struct MeetingStore: Sendable {
             try record.notesMarkdown(timeZone: timeZone)
                 .write(to: notesURL(for: record.id), atomically: true, encoding: .utf8)
         }
+    }
+
+    func loadChunk(_ key: TranscriptChunkKey, meetingID: String) -> [TranscriptSegment]? {
+        guard let data = try? Data(contentsOf: chunkURL(key, meetingID: meetingID)) else { return nil }
+        return try? JSONDecoder().decode([TranscriptSegment].self, from: data)
+    }
+
+    func saveChunk(_ segments: [TranscriptSegment], key: TranscriptChunkKey, meetingID: String) {
+        try? FileManager.default.createDirectory(at: chunksDir(for: meetingID), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(segments).write(to: chunkURL(key, meetingID: meetingID), options: .atomic)
+    }
+
+    func clearChunks(meetingID: String) {
+        try? FileManager.default.removeItem(at: chunksDir(for: meetingID))
     }
 
     func deleteMeeting(id: String) throws {

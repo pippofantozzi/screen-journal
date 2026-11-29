@@ -20,6 +20,11 @@ ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 cp Resources/Sounds/*.wav "$APP/Contents/Resources/"
 
+# Speaker recognition works offline from the first meeting: the voice model ships inside the app.
+VOICE_MODEL="Resources/Models/wespeaker.mlmodelc"
+[ -d "$VOICE_MODEL" ] || scripts/fetch-voice-model.sh
+ditto "$VOICE_MODEL" "$APP/Contents/Resources/Models/wespeaker.mlmodelc"
+
 sed -e "s|__VERSION__|$VERSION|" -e "s|__BUILD__|$BUILD|" \
     -e "s|__FEED_URL__|${FEED_URL:-}|" -e "s|__ED_PUBLIC_KEY__|${ED_PUBLIC_KEY:-}|" \
     Resources/Info.plist > "$APP/Contents/Info.plist"

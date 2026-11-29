@@ -15,9 +15,20 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
     private let queue = DispatchQueue(label: "com.filippofantozzi.ScreenJournal.system-audio")
     private let lock = NSLock()
     private var onSamples: @Sendable ([Float]) -> Void = { _ in }
+    private var excludedBundleIDs: Set<String> = []
     private var isStopped = false
 
     func start(excludingBundleIDs excluded: Set<String>, onSamples: @escaping @Sendable ([Float]) -> Void) async -> Result<Void, LabelError> {
+        lock.withLock {
+            self.excludedBundleIDs = excluded
+            self.onSamples = onSamples
+            self.isStopped = false
+        }
+        return await openStream()
+    }
+
+    private func openStream() async -> Result<Void, LabelError> {
+        let excluded = lock.withLock { excludedBundleIDs }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             guard let display = content.displays.first else {
@@ -40,15 +51,18 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             config.sampleRate = Self.sampleRate
             config.channelCount = 1
 
-            lock.withLock {
-                self.onSamples = onSamples
-                self.isStopped = false
-            }
-
             let stream = SCStream(filter: filter, configuration: config, delegate: self)
             try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
             try await stream.startCapture()
-            self.stream = stream
+            let stoppedMeanwhile = lock.withLock {
+                if isStopped { return true }
+                self.stream = stream
+                return false
+            }
+            if stoppedMeanwhile {
+                try? await stream.stopCapture()
+                return .failure(LabelError(message: "System audio capture was stopped."))
+            }
             Self.log.info("system audio capture started (16 kHz mono)")
             return .success(())
         } catch {
@@ -62,9 +76,15 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             isStopped = true
             onSamples = { _ in }
         }
-        if let stream {
+        if let stream = takeStream() {
             try? await stream.stopCapture()
-            self.stream = nil
+        }
+    }
+
+    private func takeStream() -> SCStream? {
+        lock.withLock {
+            defer { stream = nil }
+            return stream
         }
     }
 
@@ -73,11 +93,10 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
             isStopped = true
             onSamples = { _ in }
         }
-        if let stream {
+        if let stream = takeStream() {
             let sem = DispatchSemaphore(value: 0)
             stream.stopCapture { _ in sem.signal() }
             _ = sem.wait(timeout: .now() + 1.5)
-            self.stream = nil
         }
     }
 
@@ -91,6 +110,22 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         Self.log.error("system audio stopped with error: \(error.localizedDescription, privacy: .public)")
+        let endedByUser = (error as NSError).domain == SCStreamErrorDomain
+            && (error as NSError).code == SCStreamError.Code.userStopped.rawValue
+        guard !endedByUser else { return }
+        Task { await self.reopenAfterFailure() }
+    }
+
+    private func reopenAfterFailure() async {
+        for attempt in 1...5 {
+            try? await Task.sleep(for: .seconds(attempt))
+            if lock.withLock({ isStopped }) { return }
+            if case .success = await openStream() {
+                Self.log.info("system audio capture resumed after \(attempt) attempt(s)")
+                return
+            }
+        }
+        Self.log.error("system audio capture could not be resumed")
     }
 
     private static func extractMonoFloat32(from sampleBuffer: CMSampleBuffer) -> [Float]? {

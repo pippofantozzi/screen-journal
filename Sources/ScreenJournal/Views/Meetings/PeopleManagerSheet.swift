@@ -140,14 +140,15 @@ struct PeopleManagerSheet: View {
     private func saveEdits(for person: Person) {
         let trimmedName = editName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
-        var updated = person
-        updated.name = trimmedName
         let trimmedRole = editRole.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.role = trimmedRole.isEmpty ? nil : trimmedRole
-        updated.aliases = editAliases
+        let aliases = editAliases
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        controller.updatePerson(updated)
+        controller.editPerson(id: person.id) {
+            $0.name = trimmedName
+            $0.role = trimmedRole.isEmpty ? nil : trimmedRole
+            $0.aliases = aliases
+        }
     }
 }

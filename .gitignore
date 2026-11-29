@@ -1,4 +1,5 @@
 .build/
+Resources/Models/
 build/
 .swiftpm/
 .DS_Store

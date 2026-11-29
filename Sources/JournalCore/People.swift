@@ -1,16 +1,24 @@
 import Foundation
 
+/// One meeting's voice print for a person; kept apart so a wrong match can be taken back out.
+public struct VoiceSample: Codable, Equatable, Sendable {
+    public let meetingID: String
+    public let speakerID: String
+    public let embedding: [Float]
+    public let heardAt: Date
+}
+
 /// A saved person whose voice and name Screen Journal remembers across meetings.
 public struct Person: Codable, Equatable, Identifiable, Sendable {
+    public static let voiceSampleLimit = 12
+
     public let id: UUID
     public var name: String
     public var isMe: Bool
     public var role: String?
     public var aliases: [String]
-    /// L2-normalized 256-dim WeSpeaker voice centroid, averaged across confirmed meetings.
-    public var embedding: [Float]?
-    public var embeddingCount: Int
-    /// Optional 10s voice clip inside `people/clips/` for playback preview and gray-zone verification.
+    public private(set) var voiceSamples: [VoiceSample]
+    /// Optional voice clip inside `people/clips/` for playback preview and gray-zone verification.
     public var clipFilename: String?
     public var lastMetAt: Date?
     public var meetingCount: Int
@@ -21,8 +29,6 @@ public struct Person: Codable, Equatable, Identifiable, Sendable {
         isMe: Bool = false,
         role: String? = nil,
         aliases: [String] = [],
-        embedding: [Float]? = nil,
-        embeddingCount: Int = 0,
         clipFilename: String? = nil,
         lastMetAt: Date? = nil,
         meetingCount: Int = 0
@@ -32,11 +38,45 @@ public struct Person: Codable, Equatable, Identifiable, Sendable {
         self.isMe = isMe
         self.role = role
         self.aliases = aliases
-        self.embedding = embedding.map(VoiceMath.l2Normalize)
-        self.embeddingCount = embedding == nil ? 0 : max(1, embeddingCount)
+        self.voiceSamples = []
         self.clipFilename = clipFilename
         self.lastMetAt = lastMetAt
         self.meetingCount = meetingCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isMe, role, aliases, voiceSamples, clipFilename, lastMetAt, meetingCount
+    }
+
+    private enum LegacyKeys: String, CodingKey {
+        case embedding
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        isMe = try container.decodeIfPresent(Bool.self, forKey: .isMe) ?? false
+        role = try container.decodeIfPresent(String.self, forKey: .role)
+        aliases = try container.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        clipFilename = try container.decodeIfPresent(String.self, forKey: .clipFilename)
+        lastMetAt = try container.decodeIfPresent(Date.self, forKey: .lastMetAt)
+        meetingCount = try container.decodeIfPresent(Int.self, forKey: .meetingCount) ?? 0
+        if let samples = try container.decodeIfPresent([VoiceSample].self, forKey: .voiceSamples) {
+            voiceSamples = samples
+        } else {
+            let runningCentroid = try decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent([Float].self, forKey: .embedding)
+            let heardAt = lastMetAt ?? .distantPast
+            voiceSamples = runningCentroid.map {
+                [VoiceSample(meetingID: "", speakerID: "", embedding: VoiceMath.l2Normalize($0), heardAt: heardAt)]
+            } ?? []
+        }
+    }
+
+    /// L2-normalized voice centroid across the remembered meetings.
+    public var embedding: [Float]? {
+        guard !voiceSamples.isEmpty else { return nil }
+        return VoiceMath.weightedMean(voiceSamples.map { ($0.embedding, 1) })
     }
 
     public func matchesQuery(_ rawQuery: String) -> Bool {
@@ -48,32 +88,45 @@ public struct Person: Codable, Equatable, Identifiable, Sendable {
         return aliases.contains { $0.range(of: query, options: options) != nil }
     }
 
-    /// Updates the running L2-normalized voice centroid with a newly confirmed meeting vector.
-    public func updatingEmbedding(_ vector: [Float], metAt: Date? = nil, incrementMeeting: Bool = false) -> Person {
+    /// Records that this person spoke as `speakerID` in a meeting; hearing the same speaker again replaces the earlier sample.
+    public func hearing(_ embedding: [Float]?, meetingID: String, speakerID: String, at date: Date) -> Person {
         var copy = self
-        let normalized = VoiceMath.l2Normalize(vector)
-        if !normalized.isEmpty {
-            if let existing = copy.embedding, existing.count == normalized.count, copy.embeddingCount > 0 {
-                let count = Float(copy.embeddingCount)
-                let combined = zip(existing, normalized).map { ($0 * count + $1) / (count + 1) }
-                copy.embedding = VoiceMath.l2Normalize(combined)
-                copy.embeddingCount += 1
-            } else {
-                copy.embedding = normalized
-                copy.embeddingCount = 1
-            }
+        let alreadyMetThere = voiceSamples.contains { $0.meetingID == meetingID }
+        if let embedding, !embedding.isEmpty {
+            let sample = VoiceSample(meetingID: meetingID, speakerID: speakerID, embedding: VoiceMath.l2Normalize(embedding), heardAt: date)
+            copy.voiceSamples = Self.mostRecent(
+                voiceSamples.filter { !($0.meetingID == meetingID && $0.speakerID == speakerID) } + [sample]
+            )
         }
-        if let metAt {
-            if let existingDate = copy.lastMetAt {
-                copy.lastMetAt = max(existingDate, metAt)
-            } else {
-                copy.lastMetAt = metAt
-            }
-        }
-        if incrementMeeting {
+        copy.lastMetAt = max(lastMetAt ?? date, date)
+        if !alreadyMetThere {
             copy.meetingCount += 1
         }
         return copy
+    }
+
+    public func forgetting(meetingID: String, speakerID: String) -> Person {
+        let kept = voiceSamples.filter { !($0.meetingID == meetingID && $0.speakerID == speakerID) }
+        guard kept.count != voiceSamples.count else { return self }
+        var copy = self
+        copy.voiceSamples = kept
+        if !kept.contains(where: { $0.meetingID == meetingID }) {
+            copy.meetingCount = max(0, meetingCount - 1)
+        }
+        return copy
+    }
+
+    func absorbingVoice(of other: Person) -> Person {
+        var copy = self
+        let unseen = other.voiceSamples.filter { theirs in
+            !voiceSamples.contains { $0.meetingID == theirs.meetingID && $0.speakerID == theirs.speakerID }
+        }
+        copy.voiceSamples = Self.mostRecent(voiceSamples + unseen)
+        return copy
+    }
+
+    private static func mostRecent(_ samples: [VoiceSample]) -> [VoiceSample] {
+        Array(samples.sorted { $0.heardAt < $1.heardAt }.suffix(voiceSampleLimit))
     }
 }
 
@@ -133,11 +186,28 @@ public struct PeopleDirectory: Codable, Equatable, Sendable {
         return PeopleDirectory(people: copy)
     }
 
+    /// Credits a meeting speaker's voice to `personID`, taking it back from whoever held it before.
+    public func attributing(
+        speakerID: String,
+        meetingID: String,
+        embedding: [Float]?,
+        at date: Date,
+        to personID: UUID?,
+        insteadOf previousID: UUID?
+    ) -> PeopleDirectory {
+        var updated = self
+        if let previousID, previousID != personID, let previous = updated.person(id: previousID) {
+            updated = updated.upserting(previous.forgetting(meetingID: meetingID, speakerID: speakerID))
+        }
+        guard let personID, let person = updated.person(id: personID) else { return updated }
+        return updated.upserting(person.hearing(embedding, meetingID: meetingID, speakerID: speakerID, at: date))
+    }
+
     public func removing(id: UUID) -> PeopleDirectory {
         PeopleDirectory(people: people.filter { $0.id != id })
     }
 
-    /// Merges `sourceID` into `targetID`, preserving aliases, meeting counts, clip, and weighted voice centroid.
+    /// Merges `sourceID` into `targetID`, preserving aliases, meeting counts, clip, and voice samples.
     public func merging(sourceID: UUID, into targetID: UUID) -> PeopleDirectory {
         guard sourceID != targetID,
               let source = person(id: sourceID),
@@ -165,17 +235,7 @@ public struct PeopleDirectory: Codable, Equatable, Sendable {
         if target.clipFilename == nil {
             target.clipFilename = source.clipFilename
         }
-        if let srcVec = source.embedding, !srcVec.isEmpty {
-            if let dstVec = target.embedding, dstVec.count == srcVec.count, target.embeddingCount > 0 {
-                let w1 = Float(max(1, target.embeddingCount))
-                let w2 = Float(max(1, source.embeddingCount))
-                target.embedding = VoiceMath.weightedMean([(dstVec, w1), (srcVec, w2)])
-                target.embeddingCount += max(1, source.embeddingCount)
-            } else {
-                target.embedding = VoiceMath.l2Normalize(srcVec)
-                target.embeddingCount = max(1, source.embeddingCount)
-            }
-        }
+        target = target.absorbingVoice(of: source)
         return upserting(target).removing(id: sourceID)
     }
 

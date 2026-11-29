@@ -3,21 +3,83 @@ import Testing
 @testable import JournalCore
 
 struct PeopleTests {
-    @Test func runningCentroidAveragesAndReNormalizesAcrossMeetings() {
-        let v1: [Float] = [1, 0, 0, 0]
-        let v2: [Float] = [0, 1, 0, 0]
+    private static func heard(_ name: String, _ embedding: [Float], isMe: Bool = false, in meetingID: String = "m0") -> Person {
+        Person(name: name, isMe: isMe).hearing(embedding, meetingID: meetingID, speakerID: "s1", at: Date(timeIntervalSince1970: 100))
+    }
+
+    @Test func voiceCentroidIsTheNormalizedMeanOfEveryMeetingSample() {
         let t1 = Date(timeIntervalSince1970: 1_000)
         let t2 = Date(timeIntervalSince1970: 2_000)
 
-        var ana = Person(name: "Ana", embedding: v1, embeddingCount: 1, lastMetAt: t1, meetingCount: 1)
-        ana = ana.updatingEmbedding(v2, metAt: t2, incrementMeeting: true)
+        let ana = Person(name: "Ana")
+            .hearing([1, 0, 0, 0], meetingID: "m1", speakerID: "s1", at: t1)
+            .hearing([0, 1, 0, 0], meetingID: "m2", speakerID: "s1", at: t2)
 
-        #expect(ana.embeddingCount == 2)
+        #expect(ana.voiceSamples.count == 2)
         #expect(ana.meetingCount == 2)
         #expect(ana.lastMetAt == t2)
-        let expected = Float(1.0 / sqrt(2.0))
+        let expected: Float = 1.0 / sqrt(2.0)
         #expect(abs((ana.embedding?[0] ?? 0) - expected) < 0.001)
         #expect(abs((ana.embedding?[1] ?? 0) - expected) < 0.001)
+    }
+
+    @Test func hearingTheSameMeetingSpeakerTwiceReplacesInsteadOfDoubleCounting() {
+        let t = Date(timeIntervalSince1970: 1_000)
+        let ana = Person(name: "Ana")
+            .hearing([1, 0], meetingID: "m1", speakerID: "s1", at: t)
+            .hearing([0, 1], meetingID: "m1", speakerID: "s1", at: t)
+
+        #expect(ana.voiceSamples.count == 1)
+        #expect(ana.meetingCount == 1)
+        #expect(ana.embedding == [0, 1])
+    }
+
+    @Test func forgettingAWrongMatchRemovesItsInfluenceCompletely() {
+        let t = Date(timeIntervalSince1970: 1_000)
+        let ana = Person(name: "Ana")
+            .hearing([1, 0], meetingID: "m1", speakerID: "s1", at: t)
+            .hearing([0, 1], meetingID: "m2", speakerID: "s3", at: t)
+            .forgetting(meetingID: "m2", speakerID: "s3")
+
+        #expect(ana.embedding == [1, 0])
+        #expect(ana.meetingCount == 1)
+        #expect(ana.forgetting(meetingID: "m9", speakerID: "s1") == ana)
+    }
+
+    @Test func correctingASpeakerMovesTheVoiceFromTheWrongPersonToTheRightOne() {
+        let t = Date(timeIntervalSince1970: 1_000)
+        let ana = Person(name: "Ana").hearing([1, 0], meetingID: "m1", speakerID: "s1", at: t)
+        let bruno = Person(name: "Bruno")
+        let directory = PeopleDirectory(people: [ana, bruno])
+
+        let corrected = directory.attributing(speakerID: "s1", meetingID: "m1", embedding: [1, 0], at: t, to: bruno.id, insteadOf: ana.id)
+
+        #expect(corrected.person(id: ana.id)?.embedding == nil)
+        #expect(corrected.person(id: ana.id)?.meetingCount == 0)
+        #expect(corrected.person(id: bruno.id)?.embedding == [1, 0])
+        #expect(corrected.attributing(speakerID: "s1", meetingID: "m1", embedding: [1, 0], at: t, to: bruno.id, insteadOf: bruno.id) == corrected)
+
+        let unnamed = corrected.attributing(speakerID: "s1", meetingID: "m1", embedding: [1, 0], at: t, to: nil, insteadOf: bruno.id)
+        #expect(unnamed.person(id: bruno.id)?.embedding == nil)
+    }
+
+    @Test func voiceSamplesKeepOnlyTheMostRecentMeetings() {
+        var ana = Person(name: "Ana")
+        for index in 0..<(Person.voiceSampleLimit + 3) {
+            ana = ana.hearing([1, 0], meetingID: "m\(index)", speakerID: "s1", at: Date(timeIntervalSince1970: Double(index)))
+        }
+        #expect(ana.voiceSamples.count == Person.voiceSampleLimit)
+        #expect(ana.voiceSamples.contains { $0.meetingID == "m0" } == false)
+        #expect(ana.meetingCount == Person.voiceSampleLimit + 3)
+    }
+
+    @Test func legacyRunningCentroidDecodesAsOneVoiceSample() throws {
+        let legacy = #"{"people":[{"id":"7B0E3A0C-6C0B-4F0B-9B67-0C1B7A1E2D3F","name":"Ana","isMe":false,"aliases":[],"embedding":[0,1],"embeddingCount":4,"meetingCount":4}]}"#
+        let ana = try #require(try PeopleDirectory.decode(from: Data(legacy.utf8)).people.first)
+        #expect(ana.embedding == [0, 1])
+        #expect(ana.meetingCount == 4)
+        let roundTripped = try PeopleDirectory.decode(from: PeopleDirectory(people: [ana]).encode())
+        #expect(roundTripped.people == [ana])
     }
 
     @Test func directorySearchPrioritizesPrefixThenRecencyAndSupportsAliases() {
@@ -33,8 +95,11 @@ struct PeopleTests {
     }
 
     @Test func mergingPeopleCombinesAliasesCountsAndEmbeddings() {
-        let p1 = Person(name: "Ana", embedding: [1, 0, 0], embeddingCount: 2, lastMetAt: Date(timeIntervalSince1970: 100), meetingCount: 2)
-        let p2 = Person(name: "Ana Silva", role: "PM", aliases: ["Aninha"], embedding: [0, 1, 0], embeddingCount: 1, clipFilename: "p2.m4a", lastMetAt: Date(timeIntervalSince1970: 500), meetingCount: 1)
+        let p1 = Person(name: "Ana")
+            .hearing([1, 0, 0], meetingID: "m1", speakerID: "s1", at: Date(timeIntervalSince1970: 50))
+            .hearing([1, 0, 0], meetingID: "m2", speakerID: "s1", at: Date(timeIntervalSince1970: 100))
+        let p2 = Person(name: "Ana Silva", role: "PM", aliases: ["Aninha"], clipFilename: "p2.m4a")
+            .hearing([0, 1, 0], meetingID: "m3", speakerID: "s2", at: Date(timeIntervalSince1970: 500))
         let merged = PeopleDirectory(people: [p1, p2]).merging(sourceID: p2.id, into: p1.id)
 
         #expect(merged.people.count == 1)
@@ -42,16 +107,16 @@ struct PeopleTests {
         #expect(ana.aliases.contains("Ana Silva"))
         #expect(ana.aliases.contains("Aninha"))
         #expect(ana.meetingCount == 3)
-        #expect(ana.embeddingCount == 3)
+        #expect(ana.voiceSamples.count == 3)
         #expect(ana.role == "PM")
         #expect(ana.clipFilename == "p2.m4a")
         #expect(ana.lastMetAt == Date(timeIntervalSince1970: 500))
     }
 
     @Test func hungarianMatcherSeparatesAutoMatchGrayZoneAndUnknown() {
-        let ana = Person(name: "Ana", embedding: [1, 0, 0, 0])
-        let bruno = Person(name: "Bruno", embedding: [0, 1, 0, 0])
-        let me = Person(name: "Filippo", isMe: true, embedding: [0, 0, 1, 0])
+        let ana = Self.heard("Ana", [1, 0, 0, 0])
+        let bruno = Self.heard("Bruno", [0, 1, 0, 0])
+        let me = Self.heard("Filippo", [0, 0, 1, 0], isMe: true)
 
         let speakers: [(id: String, embedding: [Float])] = [
             ("speaker_1", VoiceMath.l2Normalize([0.98, 0.05, 0, 0])),      // clean match to Ana (~0.998)

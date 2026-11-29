@@ -1,7 +1,7 @@
 import Foundation
 import JournalCore
 
-/// End-to-end, stage-resumable meeting transcription, speaker clustering, voice recognition, and note generation pipeline.
+/// End-to-end, resumable meeting transcription, speaker clustering, voice recognition, and note generation pipeline.
 struct MeetingPipeline: Sendable {
     let meetingStore: MeetingStore
     let journalStore: JournalStore
@@ -30,6 +30,9 @@ struct MeetingPipeline: Sendable {
         guard var record = meetingStore.loadMeeting(id: meetingID) else {
             return .failure(LabelError(message: "Meeting \(meetingID) not found."))
         }
+        if record.hasIdentifiedSpeakers {
+            return await reanalyze(meetingID: meetingID, onProgress: onProgress)
+        }
         guard let audioFilename = record.audioFilename else {
             return .failure(LabelError(message: "Meeting has no audio file to process."))
         }
@@ -49,14 +52,13 @@ struct MeetingPipeline: Sendable {
             return .failure(LabelError(message: message))
         }
 
-        let directory = meetingStore.loadPeople()
         let biasWords = MeetingContextBias.words(
-            people: directory.people,
+            people: meetingStore.loadPeople().people,
             dictationWords: dictationWords,
             windowTitle: record.windowTitle
         )
 
-        // Stage 1: Decode audio & transcribe in parallel 10-minute chunks (unless segments already exist from prior attempt).
+        // Stage 1: Decode audio & transcribe in parallel 10-minute chunks, each checkpointed as it lands.
         let decoded: MeetingAudioCodec.DecodedAudio
         do {
             decoded = try await MeetingAudioCodec.readAudio(at: audioURL)
@@ -72,44 +74,42 @@ struct MeetingPipeline: Sendable {
         var remoteChunkIndices: [Int] = []
         var micSegments: [TranscriptSegment] = []
 
-        if record.segments.isEmpty {
-            record.status = .transcribing
-            persist(record)
+        record.status = .transcribing
+        persist(record)
 
-            if !MeetingAudioCodec.isSilent(remoteTrack) {
-                switch await transcribeTrackInParallel(
-                    samples: remoteTrack,
-                    sampleRate: decoded.sampleRate,
-                    words: biasWords,
-                    language: record.language,
-                    diarize: true
-                ) {
-                case .success(let result):
-                    remoteSegments = result.segments
-                    remoteChunkIndices = result.chunkIndices
-                case .failure(let error):
-                    return fail(stage: "transcribe", message: error.message)
-                }
+        if !MeetingAudioCodec.isSilent(remoteTrack) {
+            switch await transcribeTrackInParallel(
+                meetingID: meetingID,
+                track: .remote,
+                samples: remoteTrack,
+                sampleRate: decoded.sampleRate,
+                words: biasWords,
+                language: record.language,
+                diarize: true
+            ) {
+            case .success(let result):
+                remoteSegments = result.segments
+                remoteChunkIndices = result.chunkIndices
+            case .failure(let error):
+                return fail(stage: "transcribe", message: error.message)
             }
+        }
 
-            if useDualTrack && !MeetingAudioCodec.isSilent(micTrack) {
-                switch await transcribeTrackInParallel(
-                    samples: micTrack,
-                    sampleRate: decoded.sampleRate,
-                    words: biasWords,
-                    language: record.language,
-                    diarize: false
-                ) {
-                case .success(let result):
-                    micSegments = result.segments
-                case .failure(let error):
-                    return fail(stage: "transcribe_mic", message: error.message)
-                }
+        if useDualTrack && !MeetingAudioCodec.isSilent(micTrack) {
+            switch await transcribeTrackInParallel(
+                meetingID: meetingID,
+                track: .mic,
+                samples: micTrack,
+                sampleRate: decoded.sampleRate,
+                words: biasWords,
+                language: record.language,
+                diarize: false
+            ) {
+            case .success(let result):
+                micSegments = result.segments
+            case .failure(let error):
+                return fail(stage: "transcribe_mic", message: error.message)
             }
-        } else {
-            remoteSegments = record.segments.filter { $0.speakerID != "me" }
-            remoteChunkIndices = Array(repeating: 0, count: remoteSegments.count)
-            micSegments = record.segments.filter { $0.speakerID == "me" }
         }
 
         // Stage 2: Global CoreML voice clustering + People matching + Gray-Zone Pairwise Voxtral Gate.
@@ -127,11 +127,12 @@ struct MeetingPipeline: Sendable {
             ? MeetingDiarization.mergeDualTracks(micSegments: micSegments, remoteSegments: clustered.segments)
             : clustered.segments
 
-        var updatedDirectory = directory
+        let directory = meetingStore.loadPeople()
+        var recognized: [(speakerID: String, personID: UUID, centroid: [Float]?)] = []
         var slots: [SpeakerSlot] = []
         if useDualTrack && mergedSegments.contains(where: { $0.speakerID == "me" }) {
             let meDur = mergedSegments.filter { $0.speakerID == "me" }.reduce(0.0) { $0 + $1.duration }
-            let mePerson = updatedDirectory.me
+            let mePerson = directory.me
             slots.append(SpeakerSlot(
                 rawID: "me",
                 label: "You",
@@ -146,13 +147,23 @@ struct MeetingPipeline: Sendable {
             guard let vec = clustered.centroids[id], !vec.isEmpty else { return nil }
             return (id, vec)
         }
-        let matchDecisions = PeopleMatcher.match(speakers: speakerVectors, against: updatedDirectory.people)
+        let matchDecisions = PeopleMatcher.match(speakers: speakerVectors, against: directory.people)
 
         for (idx, speakerID) in clustered.speakerOrder.enumerated() {
             let label = "Person \(idx + 1)"
             let centroid = clustered.centroids[speakerID]
             let preview = clustered.previewRanges[speakerID]
             let speaking = clustered.speakingSeconds[speakerID] ?? 0
+            let voiceClip = centroid.flatMap {
+                MeetingDiarization.selectBestClips(
+                    for: speakerID,
+                    segments: clustered.segments,
+                    embeddings: embeddings,
+                    centroid: $0,
+                    count: 1,
+                    clipSeconds: 10
+                ).first
+            }
             var slot = SpeakerSlot(
                 rawID: speakerID,
                 label: label,
@@ -160,24 +171,23 @@ struct MeetingPipeline: Sendable {
                 embedding: centroid,
                 speakingSeconds: speaking,
                 previewStart: preview?.start,
-                previewEnd: preview?.end
+                previewEnd: preview?.end,
+                voiceClipStart: voiceClip?.start,
+                voiceClipEnd: voiceClip?.end
             )
 
             if let decision = matchDecisions[speakerID] {
                 switch decision {
                 case .autoMatch(let personID, let score, _):
-                    if let person = updatedDirectory.person(id: personID) {
+                    if let person = directory.person(id: personID) {
                         slot.personID = person.id
                         slot.displayName = person.name
                         slot.suggestionConfidence = Double(score)
                         slot.suggestionSource = .voiceAuto
-                        if let centroid {
-                            let refreshed = person.updatingEmbedding(centroid, metAt: record.startedAt, incrementMeeting: true)
-                            updatedDirectory = updatedDirectory.upserting(refreshed)
-                        }
+                        recognized.append((speakerID, person.id, centroid))
                     }
                 case .grayZone(let personID, let score, _):
-                    if let person = updatedDirectory.person(id: personID) {
+                    if let person = directory.person(id: personID) {
                         let verified = await verifyGrayZonePair(
                             speakerID: speakerID,
                             person: person,
@@ -193,10 +203,7 @@ struct MeetingPipeline: Sendable {
                             slot.displayName = person.name
                             slot.suggestionConfidence = Double(score)
                             slot.suggestionSource = .voiceVerified
-                            if let centroid {
-                                let refreshed = person.updatingEmbedding(centroid, metAt: record.startedAt, incrementMeeting: true)
-                                updatedDirectory = updatedDirectory.upserting(refreshed)
-                            }
+                            recognized.append((speakerID, person.id, centroid))
                         }
                     }
                 case .unknown:
@@ -206,9 +213,20 @@ struct MeetingPipeline: Sendable {
             slots.append(slot)
         }
 
-        if updatedDirectory != directory {
-            try? meetingStore.savePeople(updatedDirectory)
+        let heardAt = record.startedAt
+        let recognition = meetingStore.updatePeople { current in
+            recognized.reduce(current) { people, match in
+                people.attributing(
+                    speakerID: match.speakerID,
+                    meetingID: meetingID,
+                    embedding: match.centroid,
+                    at: heardAt,
+                    to: match.personID,
+                    insteadOf: nil
+                )
+            }
         }
+        let updatedDirectory = (try? recognition.get()) ?? directory
 
         record.speakers = slots
         record.segments = mergedSegments
@@ -221,6 +239,7 @@ struct MeetingPipeline: Sendable {
         // Stage 3: DeepSeek structured breakdown (TL;DR, Decisions, Action Items, Topics, Speaker Guesses).
         record.status = .analyzing
         persist(record)
+        meetingStore.clearChunks(meetingID: meetingID)
 
         switch await gateway.analyzeMeeting(
             record: record,
@@ -285,6 +304,8 @@ struct MeetingPipeline: Sendable {
     }
 
     private func transcribeTrackInParallel(
+        meetingID: String,
+        track: TranscriptChunkKey.Track,
         samples: [Float],
         sampleRate: Int,
         words: [String],
@@ -296,6 +317,7 @@ struct MeetingPipeline: Sendable {
 
         let maxConcurrent = 3
         var resultsByChunk: [Int: [TranscriptSegment]] = [:]
+        var firstFailure: LabelError?
 
         return await withTaskGroup(of: (Int, Result<[TranscriptSegment], LabelError>).self) { group in
             var nextIndex = 0
@@ -305,7 +327,11 @@ struct MeetingPipeline: Sendable {
                 nextIndex += 1
                 let range = chunks[idx]
                 let slice = samples[range.startSample..<range.endSample]
+                let key = TranscriptChunkKey(track: track, startSample: range.startSample, endSample: range.endSample, language: language)
                 group.addTask {
+                    if let checkpoint = meetingStore.loadChunk(key, meetingID: meetingID) {
+                        return (idx, .success(checkpoint))
+                    }
                     do {
                         let m4a = try await MeetingAudioCodec.encodeM4A(samples: slice, sampleRate: sampleRate, bitRate: 32_000)
                         let result = await gateway.transcribeDiarized(
@@ -317,6 +343,9 @@ struct MeetingPipeline: Sendable {
                             chunkOffset: range.startSeconds,
                             chunkDuration: range.durationSeconds
                         )
+                        if case .success(let segments) = result {
+                            meetingStore.saveChunk(segments, key: key, meetingID: meetingID)
+                        }
                         return (idx, result)
                     } catch {
                         return (idx, .failure(LabelError(message: error.localizedDescription)))
@@ -333,11 +362,11 @@ struct MeetingPipeline: Sendable {
                         TranscriptSegment(start: seg.start, end: seg.end, speakerID: "c\(idx)_\(seg.speakerID)", text: seg.text)
                     }
                 case .failure(let error):
-                    group.cancelAll()
-                    return .failure(error)
+                    firstFailure = firstFailure ?? error
                 }
-                enqueue()
+                if firstFailure == nil { enqueue() }
             }
+            if let firstFailure { return .failure(firstFailure) }
 
             var mergedSegments: [TranscriptSegment] = []
             var mergedChunkIndices: [Int] = []
