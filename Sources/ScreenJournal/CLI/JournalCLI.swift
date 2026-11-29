@@ -622,37 +622,37 @@ struct JournalCLI {
             guard let slot = record.speaker(for: speakerID) else {
                 return failed(message: "No speaker \(speakerID) in meeting \(meetingID).")
             }
-            var directory = meetingStore.loadPeople()
-            var person = directory.findByNameOrAlias(personName) ?? Person(name: personName)
-            if let embedding = slot.embedding {
-                person = person.updatingEmbedding(embedding, metAt: record.startedAt, incrementMeeting: true)
+            let newcomer = Person(name: personName)
+            let attribution = meetingStore.updatePeople { directory in
+                let person = directory.findByNameOrAlias(personName) ?? newcomer
+                return directory.upserting(person).attributing(
+                    speakerID: speakerID,
+                    meetingID: meetingID,
+                    embedding: slot.embedding,
+                    at: record.startedAt,
+                    to: person.id,
+                    insteadOf: slot.personID
+                )
             }
+            guard case .success(let directory) = attribution, var person = directory.findByNameOrAlias(personName) else {
+                return failed(message: "Could not save \(personName) to people.json.")
+            }
+            let personID = person.id
             if person.clipFilename == nil,
-               let audioFilename = record.audioFilename,
-               let pStart = slot.previewStart,
-               let pEnd = slot.previewEnd {
-                let clipFilename = "\(person.id.uuidString).m4a"
-                let audioURL = meetingStore.audioURL(for: meetingID, filename: audioFilename)
-                let clipURL = meetingStore.clipURL(filename: clipFilename)
-                let savedClip = blocking {
-                    guard let decoded = try? await MeetingAudioCodec.readAudio(at: audioURL) else { return false }
-                    let track = record.isStereoDualTrack && decoded.isStereo ? decoded.right : decoded.channel(.monoMix)
-                    let a = max(0, Int(pStart * Double(decoded.sampleRate)))
-                    let b = min(track.count, Int(min(pEnd + 4.0, pStart + 10.0) * Double(decoded.sampleRate)))
-                    guard b - a > decoded.sampleRate else { return false }
-                    return (try? await MeetingAudioCodec.writeM4A(samples: track[a..<b], to: clipURL, sampleRate: decoded.sampleRate)) != nil
+               case .success(let clipFilename) = blocking({ await meetingStore.saveVoiceClip(of: slot, in: record, for: personID) }) {
+                meetingStore.updatePeople { directory in
+                    guard var saved = directory.person(id: personID) else { return directory }
+                    saved.clipFilename = clipFilename
+                    return directory.upserting(saved)
                 }
-                if savedClip { person.clipFilename = clipFilename }
+                person.clipFilename = clipFilename
             }
-            directory = directory.upserting(person)
-            let updated = record.assigning(speakerID: speakerID, personID: person.id, displayName: person.name)
             do {
-                try meetingStore.savePeople(directory)
-                try meetingStore.saveMeeting(updated)
+                try meetingStore.saveMeeting(record.assigning(speakerID: speakerID, personID: person.id, displayName: person.name))
             } catch {
                 return failed(error)
             }
-            print("Assigned \(speakerID) in \(meetingID) to \(person.name) (embeddings: \(person.embeddingCount), clip: \(person.clipFilename ?? "none")).")
+            print("Assigned \(speakerID) in \(meetingID) to \(person.name) (voice samples: \(person.voiceSamples.count), clip: \(person.clipFilename ?? "none")).")
             return 0
         }
     }

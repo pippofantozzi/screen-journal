@@ -15,6 +15,34 @@ public enum MeetingStatus: Codable, Equatable, Sendable {
         default: false
         }
     }
+
+    public var resumesAtLaunch: Bool {
+        self == .recording || isProcessing
+    }
+}
+
+/// Names the on-disk checkpoint of one transcribed audio piece, so a retry only pays for the pieces still missing.
+public struct TranscriptChunkKey: Equatable, Sendable {
+    public enum Track: String, Sendable {
+        case remote
+        case mic
+    }
+
+    public let track: Track
+    public let startSample: Int
+    public let endSample: Int
+    public let language: DictationLanguage
+
+    public init(track: Track, startSample: Int, endSample: Int, language: DictationLanguage) {
+        self.track = track
+        self.startSample = startSample
+        self.endSample = endSample
+        self.language = language
+    }
+
+    public var filename: String {
+        "\(track.rawValue)-\(startSample)-\(endSample)-\(language.rawValue).json"
+    }
 }
 
 public enum SpeakerSuggestionSource: String, Codable, Equatable, Sendable {
@@ -41,6 +69,9 @@ public struct SpeakerSlot: Codable, Equatable, Identifiable, Sendable {
     public var speakingSeconds: Double
     public var previewStart: Double?
     public var previewEnd: Double?
+    /// The cleanest stretch of this speaker alone, saved as their voice clip once they are named.
+    public var voiceClipStart: Double?
+    public var voiceClipEnd: Double?
 
     public init(
         rawID: String,
@@ -56,7 +87,9 @@ public struct SpeakerSlot: Codable, Equatable, Identifiable, Sendable {
         embedding: [Float]? = nil,
         speakingSeconds: Double = 0,
         previewStart: Double? = nil,
-        previewEnd: Double? = nil
+        previewEnd: Double? = nil,
+        voiceClipStart: Double? = nil,
+        voiceClipEnd: Double? = nil
     ) {
         self.rawID = rawID
         self.label = label
@@ -72,6 +105,13 @@ public struct SpeakerSlot: Codable, Equatable, Identifiable, Sendable {
         self.speakingSeconds = speakingSeconds
         self.previewStart = previewStart
         self.previewEnd = previewEnd
+        self.voiceClipStart = voiceClipStart
+        self.voiceClipEnd = voiceClipEnd
+    }
+
+    public var voiceClipRange: ClosedRange<Double>? {
+        guard let start = voiceClipStart ?? previewStart, let end = voiceClipEnd ?? previewEnd, end > start else { return nil }
+        return start...end
     }
 
     /// Name shown in transcript and notes: confirmed name if assigned, otherwise the canonical label (`You` / `Person N`).
@@ -267,6 +307,10 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
             .joined(separator: "-")
         let trimmed = String(collapsed.prefix(36)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         return trimmed.isEmpty ? "meeting" : trimmed
+    }
+
+    public var hasIdentifiedSpeakers: Bool {
+        !segments.isEmpty && !speakers.isEmpty
     }
 
     public func speaker(for rawID: String) -> SpeakerSlot? {

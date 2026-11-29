@@ -38,6 +38,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     private let recorder = MeetingAudioRecorder()
     private let lockWatcher = LockWatcher()
     private var detector = MeetingDetector()
+    private var processingMeetingIDs: Set<String> = []
     private var detectTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var previewStopTask: Task<Void, Never>?
@@ -73,7 +74,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             promptPanel = MeetingPromptPillPanel(controller: self)
         }
         reload()
-        recoverInterruptedRecordings()
+        resumeUnfinishedMeetings()
 
         guard detectTask == nil else { return }
         detectTask = Task { [weak self] in
@@ -331,16 +332,8 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func recoverInterruptedRecordings() {
-        for var record in meetings where record.status == .recording || record.status == .pendingTranscription {
-            guard let audioFilename = record.audioFilename,
-                  FileManager.default.fileExists(atPath: meetingStore.audioURL(for: record.id, filename: audioFilename).path)
-            else { continue }
-            if record.status == .recording {
-                record.status = .pendingTranscription
-                record.endedAt = record.endedAt ?? Date()
-                try? meetingStore.saveMeeting(record)
-            }
+    private func resumeUnfinishedMeetings() {
+        for record in meetings where record.status.resumesAtLaunch && record.id != activeMeetingID {
             queueProcessing(meetingID: record.id)
         }
     }
@@ -348,6 +341,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     // MARK: Pipeline Queue
 
     func queueProcessing(meetingID: String) {
+        guard !processingMeetingIDs.contains(meetingID) else { return }
         guard let gateway = SpeechGateway.configured() else {
             if var record = meetingStore.loadMeeting(id: meetingID) {
                 record.status = .failed(stage: "auth", message: Preferences.currentLanguage("Connect AI in Settings → General."))
@@ -356,16 +350,20 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             }
             return
         }
+        processingMeetingIDs.insert(meetingID)
         let words = Preferences.currentMeetingsWords
         let pipeline = MeetingPipeline(meetingStore: meetingStore, journalStore: journalStore, gateway: gateway)
         let notifyReload: @Sendable () -> Void = { [weak self] in
             Task { @MainActor in self?.reload() }
         }
-        Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) { [weak self] in
             _ = await pipeline.process(meetingID: meetingID, dictationWords: words) { _ in
                 notifyReload()
             }
-            notifyReload()
+            await MainActor.run { [weak self] in
+                self?.processingMeetingIDs.remove(meetingID)
+                self?.reload()
+            }
         }
     }
 
@@ -373,6 +371,8 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     func retranscribe(meetingID: String, language: DictationLanguage) {
         guard var record = meetingStore.loadMeeting(id: meetingID), record.audioFilename != nil else { return }
         record.language = language
+        forgetVoices(heardIn: record)
+        meetingStore.clearChunks(meetingID: meetingID)
         record.segments = []
         record.speakers = []
         record.analysis = nil
@@ -380,6 +380,14 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         try? meetingStore.saveMeeting(record)
         reload()
         queueProcessing(meetingID: meetingID)
+    }
+
+    private func forgetVoices(heardIn record: MeetingRecord) {
+        changePeople { directory in
+            record.speakers.reduce(directory) { people, slot in
+                people.attributing(speakerID: slot.rawID, meetingID: record.id, embedding: nil, at: record.startedAt, to: nil, insteadOf: slot.personID)
+            }
+        }
     }
 
     func reanalyze(meetingID: String, customPrompt: String?) {
@@ -411,6 +419,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
 
     func deleteMeeting(id: String) {
         if playingMeetingID == id { stopPlayback() }
+        if let record = meetingStore.loadMeeting(id: id) { forgetVoices(heardIn: record) }
         try? meetingStore.deleteMeeting(id: id)
         reload()
     }
@@ -419,27 +428,28 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         NSWorkspace.shared.open(meetingStore.meetingDir(id))
     }
 
-    /// Assigns a meeting speaker to an existing saved Person, updates their voice centroid + clip, and cascades names everywhere.
+    /// Assigns a meeting speaker to a saved Person: their voice moves from whoever held it before, and the name cascades everywhere.
     func assignSpeaker(meetingID: String, speakerID: String, toPerson personID: UUID) {
         guard let record = meetingStore.loadMeeting(id: meetingID),
-              let slot = record.speaker(for: speakerID),
-              var person = people.person(id: personID)
+              let slot = record.speaker(for: speakerID)
         else { return }
 
-        if let embedding = slot.embedding {
-            person = person.updatingEmbedding(embedding, metAt: record.startedAt, incrementMeeting: true)
-        } else {
-            person.lastMetAt = max(person.lastMetAt ?? .distantPast, record.startedAt)
-            person.meetingCount += 1
+        changePeople {
+            $0.attributing(
+                speakerID: speakerID,
+                meetingID: meetingID,
+                embedding: slot.embedding,
+                at: record.startedAt,
+                to: personID,
+                insteadOf: slot.personID
+            )
         }
-        people = people.upserting(person)
-        let updatedRecord = record.assigning(speakerID: speakerID, personID: person.id, displayName: person.name)
-        try? meetingStore.savePeople(people)
-        try? meetingStore.saveMeeting(updatedRecord)
+        guard let person = people.person(id: personID) else { return }
+        try? meetingStore.saveMeeting(record.assigning(speakerID: speakerID, personID: person.id, displayName: person.name))
         reload()
 
         if person.clipFilename == nil {
-            extractAndSaveClipAsync(for: person.id, from: record, slot: slot)
+            keepVoiceClip(of: slot, in: record, for: person.id)
         }
     }
 
@@ -447,19 +457,25 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     func createPersonAndAssign(meetingID: String, speakerID: String, name: String, role: String? = nil) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if let existing = people.findByNameOrAlias(trimmed) {
-            assignSpeaker(meetingID: meetingID, speakerID: speakerID, toPerson: existing.id)
-            return
-        }
         let person = Person(name: trimmed, role: role?.trimmingCharacters(in: .whitespacesAndNewlines))
-        people = people.upserting(person)
-        try? meetingStore.savePeople(people)
-        assignSpeaker(meetingID: meetingID, speakerID: speakerID, toPerson: person.id)
+        changePeople { $0.findByNameOrAlias(trimmed) == nil ? $0.upserting(person) : $0 }
+        guard let saved = people.findByNameOrAlias(trimmed) else { return }
+        assignSpeaker(meetingID: meetingID, speakerID: speakerID, toPerson: saved.id)
     }
 
     /// Assigns a one-off display name ("Just this meeting") without creating a saved Person.
     func assignSpeakerOneOff(meetingID: String, speakerID: String, name: String) {
         guard let record = meetingStore.loadMeeting(id: meetingID) else { return }
+        changePeople {
+            $0.attributing(
+                speakerID: speakerID,
+                meetingID: meetingID,
+                embedding: nil,
+                at: record.startedAt,
+                to: nil,
+                insteadOf: record.speaker(for: speakerID)?.personID
+            )
+        }
         let updated = record.assigning(speakerID: speakerID, personID: nil, displayName: name)
         try? meetingStore.saveMeeting(updated)
         reload()
@@ -472,18 +488,19 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         reload()
     }
 
-    func updatePerson(_ person: Person) {
-        people = people.upserting(person)
-        try? meetingStore.savePeople(people)
+    func editPerson(id: UUID, _ edit: (inout Person) -> Void) {
+        changePeople { directory in
+            guard var person = directory.person(id: id) else { return directory }
+            edit(&person)
+            return directory.upserting(person)
+        }
         reload()
     }
 
     func mergePeople(sourceID: UUID, into targetID: UUID) {
         guard let target = people.person(id: targetID) else { return }
         let source = people.person(id: sourceID)
-        people = people.merging(sourceID: sourceID, into: targetID)
-        try? meetingStore.savePeople(people)
-        // Re-point any meetings referencing sourceID to targetID.
+        changePeople { $0.merging(sourceID: sourceID, into: targetID) }
         for record in meetings {
             var updated = record
             var changed = false
@@ -500,44 +517,28 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     }
 
     func deletePersonClip(id: UUID) {
-        guard var person = people.person(id: id) else { return }
-        meetingStore.deleteClip(filename: person.clipFilename)
-        person.clipFilename = nil
-        updatePerson(person)
+        meetingStore.deleteClip(filename: people.person(id: id)?.clipFilename)
+        editPerson(id: id) { $0.clipFilename = nil }
     }
 
     func deletePerson(id: UUID) {
-        if let clip = people.person(id: id)?.clipFilename {
-            meetingStore.deleteClip(filename: clip)
-        }
-        people = people.removing(id: id)
-        try? meetingStore.savePeople(people)
+        meetingStore.deleteClip(filename: people.person(id: id)?.clipFilename)
+        changePeople { $0.removing(id: id) }
         reload()
     }
 
-    private func extractAndSaveClipAsync(for personID: UUID, from record: MeetingRecord, slot: SpeakerSlot) {
-        guard let audioFilename = record.audioFilename,
-              let pStart = slot.previewStart
-        else { return }
-        let audioURL = meetingStore.audioURL(for: record.id, filename: audioFilename)
-        let clipFilename = "\(personID.uuidString).m4a"
-        let clipURL = meetingStore.clipURL(filename: clipFilename)
-        let isStereo = record.isStereoDualTrack
-        let store = meetingStore
+    private func changePeople(_ change: (PeopleDirectory) -> PeopleDirectory) {
+        switch meetingStore.updatePeople(change) {
+        case .success(let updated): people = updated
+        case .failure(let error): lastError = error.message
+        }
+    }
 
-        Task.detached(priority: .utility) { [weak self] in
-            guard let decoded = try? await MeetingAudioCodec.readAudio(at: audioURL) else { return }
-            let track = isStereo && decoded.isStereo ? decoded.right : decoded.channel(.monoMix)
-            let a = max(0, Int(pStart * Double(decoded.sampleRate)))
-            let b = min(track.count, Int((pStart + 10.0) * Double(decoded.sampleRate)))
-            guard b - a > decoded.sampleRate else { return }
-            guard (try? await MeetingAudioCodec.writeM4A(samples: track[a..<b], to: clipURL, sampleRate: decoded.sampleRate)) != nil else { return }
-            await MainActor.run { [weak self] in
-                guard let self, var person = self.people.person(id: personID) else { return }
-                person.clipFilename = clipFilename
-                self.people = self.people.upserting(person)
-                try? store.savePeople(self.people)
-            }
+    private func keepVoiceClip(of slot: SpeakerSlot, in record: MeetingRecord, for personID: UUID) {
+        let store = meetingStore
+        Task { [weak self] in
+            guard case .success(let clipFilename) = await store.saveVoiceClip(of: slot, in: record, for: personID) else { return }
+            self?.editPerson(id: personID) { $0.clipFilename = clipFilename }
         }
     }
 

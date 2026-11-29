@@ -5,7 +5,7 @@ import JournalCore
 import os
 
 /// Dual-track streaming meeting recorder: Left = Microphone (You), Right = System Audio (Others).
-/// Streams directly to `audio.m4a` (16 kHz stereo AAC @ 64 kbps, ~28 MB/hr) and holds a sleep assertion while active.
+/// Streams directly to `audio.m4a` (16 kHz stereo AAC @ 64 kbps, ~28 MB/hr) in fragments, so a crash keeps all but the last few seconds.
 final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     static let sampleRate = 16_000
     private static let log = Logger(subsystem: "com.filippofantozzi.ScreenJournal", category: "meeting-recorder")
@@ -29,8 +29,9 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
     private var flushTimer: DispatchSourceTimer?
 
     private var outputURL: URL?
-    private var micPending: [Float] = []
-    private var sysPending: [Float] = []
+    private static let fragmentSeconds: Int64 = 10
+    private static let stallFrames = sampleRate / 2
+    private var tracks = DualTrackBuffer(stallFrames: stallFrames)
     private var writtenFrames: Int64 = 0
     private var paused = false
     private var isStopping = false
@@ -68,6 +69,7 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         } catch {
             return .failure(LabelError(message: error.localizedDescription))
         }
+        writer.movieFragmentInterval = CMTime(value: Self.fragmentSeconds, timescale: 1)
         let outputSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: Self.sampleRate,
@@ -137,8 +139,7 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
             self.assetWriter = writer
             self.writerInput = input
             self.formatDesc = desc
-            self.micPending = []
-            self.sysPending = []
+            self.tracks = DualTrackBuffer(stallFrames: Self.stallFrames)
             self.writtenFrames = 0
             self.paused = false
             self.isStopping = false
@@ -163,11 +164,10 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         // Prevent idle system sleep while recording a meeting (3.5h bounded kernel assertion).
         sleepGuard.acquire(keepDisplayAwake: false, timeout: 3.5 * 3600)
 
-        // Flush synchronized stereo frames every 100ms (1,600 frames @ 16 kHz).
         let timer = DispatchSource.makeTimerSource(queue: writerQueue)
         timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
         timer.setEventHandler { [weak self] in
-            self?.flushChunk()
+            self?.flush()
         }
         timer.resume()
         self.flushTimer = timer
@@ -199,7 +199,7 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         }
 
         writerQueue.sync {
-            self.flushChunk(forceRemaining: true)
+            self.flush(everything: true)
         }
 
         let finalFrames = lock.withLock { writtenFrames }
@@ -216,8 +216,6 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
             assetWriter = nil
             writerInput = nil
             formatDesc = nil
-            micPending = []
-            sysPending = []
         }
         if writer.status != .completed {
             return .failure(LabelError(message: writer.error?.localizedDescription ?? "Failed finalizing meeting audio."))
@@ -241,7 +239,7 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         }
         guard let writer, let input, let url else { return nil }
         writerQueue.sync {
-            self.flushChunk(forceRemaining: true)
+            self.flush(everything: true)
         }
         let duration = Double(lock.withLock { writtenFrames }) / Double(Self.sampleRate)
         input.markAsFinished()
@@ -277,11 +275,7 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         lock.withLock {
             guard !paused, !isStopping else { return }
             lastMicLevel = level
-            micPending.append(contentsOf: chunk)
-            // Guard against unbounded growth if system clock hiccups.
-            if micPending.count > Self.sampleRate * 4 {
-                micPending.removeFirst(micPending.count - Self.sampleRate * 2)
-            }
+            tracks.appendMic(chunk)
         }
     }
 
@@ -290,53 +284,45 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         lock.withLock {
             guard !paused, !isStopping else { return }
             lastSystemLevel = level
-            sysPending.append(contentsOf: chunk)
-            if sysPending.count > Self.sampleRate * 4 {
-                sysPending.removeFirst(sysPending.count - Self.sampleRate * 2)
-            }
+            tracks.appendSystem(chunk)
         }
     }
 
-    private func flushChunk(forceRemaining: Bool = false) {
-        let targetFrames = 1_600 // 100 ms @ 16 kHz
-        let (left, right, pts, input, desc, levels, callback): ([Float], [Float], Int64, AVAssetWriterInput?, CMAudioFormatDescription?, Levels, @Sendable (Levels) -> Void) = lock.withLock {
-            guard let input = writerInput, let desc = formatDesc else {
-                return ([], [], 0, nil, nil, Levels(mic: 0, system: 0, elapsedSeconds: 0), { _ in })
-            }
-            if paused && !forceRemaining {
-                return ([], [], 0, nil, nil, Levels(mic: 0, system: 0, elapsedSeconds: Double(writtenFrames) / Double(Self.sampleRate)), onLevels)
-            }
-            let available = max(micPending.count, sysPending.count)
-            let count = forceRemaining ? available : min(targetFrames, available)
-            guard count > 0, (forceRemaining || count >= 400) else {
-                return ([], [], 0, nil, nil, Levels(mic: lastMicLevel, system: lastSystemLevel, elapsedSeconds: Double(writtenFrames) / Double(Self.sampleRate)), onLevels)
-            }
+    private struct Batch {
+        let frames: DualTrackBuffer.Frames
+        let startFrame: Int64
+        let input: AVAssetWriterInput
+        let format: CMAudioFormatDescription
+    }
 
-            let lTake = min(count, micPending.count)
-            var lSlice = Array(micPending.prefix(lTake))
-            micPending.removeFirst(lTake)
-            if lSlice.count < count { lSlice.append(contentsOf: repeatElement(0, count: count - lSlice.count)) }
-
-            let rTake = min(count, sysPending.count)
-            var rSlice = Array(sysPending.prefix(rTake))
-            sysPending.removeFirst(rTake)
-            if rSlice.count < count { rSlice.append(contentsOf: repeatElement(0, count: count - rSlice.count)) }
-
-            let startFrame = writtenFrames
-            writtenFrames += Int64(count)
+    private func flush(everything: Bool = false) {
+        if everything { waitForWriter() }
+        let (batch, levels, callback): (Batch?, Levels, @Sendable (Levels) -> Void) = lock.withLock {
+            var batch: Batch?
+            if let input = writerInput, let format = formatDesc, input.isReadyForMoreMediaData, everything || !paused {
+                let frames = tracks.drain(flushingEverything: everything)
+                if !frames.isEmpty {
+                    batch = Batch(frames: frames, startFrame: writtenFrames, input: input, format: format)
+                    writtenFrames += Int64(frames.left.count)
+                }
+            }
             let elapsed = Double(writtenFrames) / Double(Self.sampleRate)
-            return (lSlice, rSlice, startFrame, input, desc, Levels(mic: lastMicLevel, system: lastSystemLevel, elapsedSeconds: elapsed), onLevels)
+            return (batch, Levels(mic: paused ? 0 : lastMicLevel, system: paused ? 0 : lastSystemLevel, elapsedSeconds: elapsed), onLevels)
         }
+        if let batch { append(batch) }
+        callback(levels)
+    }
 
-        guard !left.isEmpty, let input, let desc, input.isReadyForMoreMediaData else { return }
-
-        let count = left.count
-        var interleaved = [Float](repeating: 0, count: count * 2)
-        for i in 0..<count {
-            interleaved[i * 2] = left[i]
-            interleaved[i * 2 + 1] = right[i]
+    private func waitForWriter() {
+        let deadline = Date().addingTimeInterval(1)
+        while let input = lock.withLock({ writerInput }), !input.isReadyForMoreMediaData, Date() < deadline {
+            usleep(5_000)
         }
+    }
 
+    private func append(_ batch: Batch) {
+        let count = batch.frames.left.count
+        let interleaved = batch.frames.interleaved
         let byteCount = interleaved.count * MemoryLayout<Float>.size
         var blockBuffer: CMBlockBuffer?
         CMBlockBufferCreateWithMemoryBlock(
@@ -358,7 +344,7 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         }
         var timing = CMSampleTimingInfo(
             duration: CMTime(value: 1, timescale: CMTimeScale(Self.sampleRate)),
-            presentationTimeStamp: CMTime(value: CMTimeValue(pts), timescale: CMTimeScale(Self.sampleRate)),
+            presentationTimeStamp: CMTime(value: CMTimeValue(batch.startFrame), timescale: CMTimeScale(Self.sampleRate)),
             decodeTimeStamp: .invalid
         )
         var sampleBuffer: CMSampleBuffer?
@@ -368,7 +354,7 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
             dataReady: true,
             makeDataReadyCallback: nil,
             refcon: nil,
-            formatDescription: desc,
+            formatDescription: batch.format,
             sampleCount: count,
             sampleTimingEntryCount: 1,
             sampleTimingArray: &timing,
@@ -377,9 +363,8 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
             sampleBufferOut: &sampleBuffer
         )
         if let sampleBuffer {
-            input.append(sampleBuffer)
+            batch.input.append(sampleBuffer)
         }
-        callback(levels)
     }
 
     private static func level(_ samples: [Float]) -> Float {
