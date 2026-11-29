@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.15.3</title>
+      <description><![CDATA[A tidier menu: pause and resume sit with the journal status, then meetings, then Keep Awake with its details inside.]]></description>
+      <pubDate>Sun, 29 Nov 2026 12:33:42 -0300</pubDate>
+      <sparkle:version>61</sparkle:version>
+      <sparkle:shortVersionString>0.15.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.15.3/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="NNEoh9xb22zP8AKK421pwniAKvjClqXF3YqK/8oDYHlwYQSy0I/92+6WQ08e2Rx1AIAuwjJnG9NsB0CKMUedDg==" length="18663738"/>
+    </item>
+    <item>
       <title>0.15.2</title>
       <description><![CDATA[Check for Updates is now in the menu-bar menu.]]></description>
       <pubDate>Sun, 29 Nov 2026 12:17:30 -0300</pubDate>
