@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.15.1</title>
+      <description><![CDATA[Meetings: recordings survive a crash and never drop audio, interrupted meetings resume on their own, correcting a speaker's name fixes future recognition, and voice recognition works offline.]]></description>
+      <pubDate>Sat, 28 Nov 2026 23:03:09 -0300</pubDate>
+      <sparkle:version>57</sparkle:version>
+      <sparkle:shortVersionString>0.15.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.15.1/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="dQmklhhOkgEZYMl1GS8RJQHvDD2ZMjIsAw6CqYtv1nR085O2yJ3N8apCr8hnkWdNWbcMLImnPBKHhLDrD/EzAQ==" length="18658286"/>
+    </item>
+    <item>
       <title>0.15.0</title>
       <description><![CDATA[Keep Awake now follows your agents and terminals, joins your phone's hotspot when Wi-Fi drops and returns home after, and mutes, locks and pauses chosen apps while the lid is closed.]]></description>
       <pubDate>Sat, 28 Nov 2026 22:43:11 -0300</pubDate>
