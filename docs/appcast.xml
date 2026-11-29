@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.15.2</title>
+      <description><![CDATA[Check for Updates is now in the menu-bar menu.]]></description>
+      <pubDate>Sun, 29 Nov 2026 12:17:30 -0300</pubDate>
+      <sparkle:version>59</sparkle:version>
+      <sparkle:shortVersionString>0.15.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.15.2/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="GbFjQqrxFs2AYEh4L3j8doZv8egZeo66RIUdFsQhLxPiAW6uXToV//ZOGbbS7mT8fSotpBtoAAjUQ8qGwxWdCw==" length="18659454"/>
+    </item>
+    <item>
       <title>0.15.1</title>
       <description><![CDATA[Meetings: recordings survive a crash and never drop audio, interrupted meetings resume on their own, correcting a speaker's name fixes future recognition, and voice recognition works offline.]]></description>
       <pubDate>Sat, 28 Nov 2026 23:03:09 -0300</pubDate>
