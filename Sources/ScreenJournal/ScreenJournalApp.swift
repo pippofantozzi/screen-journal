@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         quitGracefullyOnSIGTERM()
         windows.startNoteShortcut()
-        windows.startWhatsAppTap()
+        windows.useWhatsAppShortcut(Preferences.currentWhatsAppShortcut)
         windows.startDictation()
         windows.startAwake()
         windows.startMeetings()
@@ -65,6 +65,7 @@ final class WindowPresenter {
     private var windows: [String: NSWindow] = [:]
     private var closeTokens: [String: NSObjectProtocol] = [:]
     private var noteShortcut: GlobalHotKey?
+    private var whatsappHotKey: GlobalHotKey?
     private var whatsappTap: KeyWatcher?
     private var waitForWhatsAppTrust: Task<Void, Never>?
     let dictation = DictationController()
@@ -108,7 +109,8 @@ final class WindowPresenter {
                 awake: self.awake,
                 meetings: self.meetings,
                 navigation: self.settingsNavigation,
-                noteShortcutWorks: self.noteShortcutWorks
+                noteShortcutWorks: self.noteShortcutWorks,
+                useWhatsAppShortcut: { [weak self] in self?.useWhatsAppShortcut($0) }
             ) { [weak self] in self?.showGuide() }
         }
     }
@@ -138,11 +140,22 @@ final class WindowPresenter {
 
     var noteShortcutWorks: Bool { noteShortcut != nil }
 
-    /// Tapping Left ⌘ alone while WhatsApp is in front; anywhere else it's in too many shortcuts to mean this.
-    /// Like dictation, waits for the Accessibility grant if it wasn't given yet at launch.
-    func startWhatsAppTap() {
+    /// Off, ⌃⌥E from any app, or a bare Left ⌘ tap while WhatsApp is in front; the menu item works either way.
+    func useWhatsAppShortcut(_ shortcut: WhatsApp.Shortcut) {
+        whatsappHotKey = nil
         whatsappTap = nil
         waitForWhatsAppTrust?.cancel()
+        switch shortcut {
+        case .off: break
+        case .controlOptionE:
+            let key = GlobalHotKey.whatsappExport
+            whatsappHotKey = GlobalHotKey(keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.showWhatsAppExport() }
+        case .leftCommand: startWhatsAppTap()
+        }
+    }
+
+    /// Like dictation, waits for the Accessibility grant if it wasn't given yet.
+    private func startWhatsAppTap() {
         guard WindowContext.isTrusted else {
             waitForWhatsAppTrust = Task { [weak self] in
                 while !Task.isCancelled, !WindowContext.isTrusted { try? await Task.sleep(for: .seconds(2)) }

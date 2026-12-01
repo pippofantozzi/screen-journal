@@ -10,6 +10,10 @@ struct WhatsAppTests {
         WhatsApp.Chat(id: id, name: name, lastMessage: noon.addingTimeInterval(-minutesAgo * 60))
     }
 
+    @Test func theExportShortcutStaysOffUntilTurnedOn() {
+        #expect(WhatsApp.Shortcut.default == .off)
+    }
+
     @Test func findsTheOpenChatByName() {
         let chats = [chat(1, "Bru"), chat(2, "Forgia LFG! 🚀")]
         #expect(WhatsApp.chat(named: "Forgia LFG! 🚀", among: chats)?.id == 2)

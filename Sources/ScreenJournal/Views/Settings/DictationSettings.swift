@@ -1,10 +1,12 @@
 import JournalCore
 import SwiftUI
 
-/// The key that starts dictation, the polish shortcut, the microphone and language, the words it should know, and what it still needs to work.
+/// The key that starts dictation, the WhatsApp shortcuts, the microphone and language, the words it should know, and what it still needs to work.
 struct DictationSettings: View {
     let dictation: DictationController
+    let useWhatsAppShortcut: (WhatsApp.Shortcut) -> Void
     @AppStorage(Preferences.dictationKey) private var key = DictationKey.rightCommand
+    @AppStorage(Preferences.whatsappShortcut) private var whatsappShortcut = WhatsApp.Shortcut.default
     @AppStorage(Preferences.dictationLanguage) private var spoken = DictationLanguage.default
     @AppStorage(Preferences.dictationMicrophone) private var microphoneUID = ""
     @Environment(\.language) private var language
@@ -29,8 +31,16 @@ struct DictationSettings: View {
                     LabeledContent(language("Pause")) { steps(.action(language("speak")), .action(language("double-tap Right %@", key.symbol))) }
                     LabeledContent(language("Cancel")) { steps(.action(language("speak")), .cap("esc")) }
                 }
+            }
+
+            Section {
                 if dictation.polishShortcutWorks {
                     LabeledContent(language("Polish for WhatsApp")) { steps(.action(language("highlight")), .cap(GlobalHotKey.polish.label)) }
+                }
+                Picker(language("Export WhatsApp chat"), selection: $whatsappShortcut) {
+                    Text(language("Off")).tag(WhatsApp.Shortcut.off)
+                    Text(GlobalHotKey.whatsappExport.label).tag(WhatsApp.Shortcut.controlOptionE)
+                    Text(language("Left ⌘ in WhatsApp")).tag(WhatsApp.Shortcut.leftCommand)
                 }
             }
 
@@ -68,6 +78,7 @@ struct DictationSettings: View {
         }
         .formStyle(.grouped)
         .onChange(of: key) { dictation.use(key) }
+        .onChange(of: whatsappShortcut) { useWhatsAppShortcut(whatsappShortcut) }
         .onChange(of: words) { UserDefaults.standard.set(words, forKey: Preferences.dictationWords) }
         // Grants are given in System Settings; the rows go away as soon as they are.
         .task {

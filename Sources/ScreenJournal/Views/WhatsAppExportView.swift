@@ -2,7 +2,7 @@ import AppKit
 import JournalCore
 import SwiftUI
 
-/// Left ⌘ in WhatsApp: the open chat's last messages, with their photos, videos and transcribed voice notes, as a zip in Downloads.
+/// The export shortcut or menu item: the open chat's last messages, with their photos, videos and transcribed voice notes, as a zip in Downloads.
 struct WhatsAppExportView: View {
     let chats: Result<[WhatsApp.Chat], WhatsAppStore.Failure>
     let onDone: () -> Void

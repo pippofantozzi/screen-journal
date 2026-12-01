@@ -1,7 +1,7 @@
 import AppKit
 import JournalCore
 
-/// Watches keys and clicks in every app for taps of one modifier key alone (the dictation key, Left ⌘ for WhatsApp), and for Esc.
+/// Watches keys and clicks in every app for taps of one modifier key alone (the dictation key, Left ⌘ for WhatsApp if she picked it), and for Esc.
 /// Sees other apps' events only with the Accessibility grant, and only if it had the grant when it started.
 @MainActor
 final class KeyWatcher {

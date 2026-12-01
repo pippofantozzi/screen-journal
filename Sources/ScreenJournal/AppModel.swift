@@ -18,6 +18,7 @@ enum Preferences {
     static let dictationLanguage = "dictationLanguage"
     static let dictationMicrophone = "dictationMicrophone"
     static let whatsappLast = "whatsappLast"
+    static let whatsappShortcut = "whatsappShortcut"
     static let awakeKeepDisplay = "awakeKeepDisplay"
     static let awakeLowPowerOnLidClose = "awakeLowPowerOnLidClose"
     static let awakeLowPowerFloor = "awakeLowPowerFloor"
@@ -96,6 +97,10 @@ enum Preferences {
 
     static var currentDictationKey: DictationKey {
         UserDefaults.standard.string(forKey: dictationKey).flatMap(DictationKey.init(rawValue:)) ?? .rightCommand
+    }
+
+    static var currentWhatsAppShortcut: WhatsApp.Shortcut {
+        UserDefaults.standard.string(forKey: whatsappShortcut).flatMap(WhatsApp.Shortcut.init(rawValue:)) ?? .default
     }
 
     static var currentDictationWords: [String] {

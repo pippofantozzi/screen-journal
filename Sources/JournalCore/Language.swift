@@ -349,6 +349,7 @@ public enum Language: String, CaseIterable, Sendable {
 
         // WhatsApp export
         "Export WhatsApp chat": "Exportar conversa do WhatsApp",
+        "Left ⌘ in WhatsApp": "⌘ da esquerda no WhatsApp",
         "Chat": "Conversa",
         "Search chats…": "Buscar conversas…",
         "Last": "Últimas",

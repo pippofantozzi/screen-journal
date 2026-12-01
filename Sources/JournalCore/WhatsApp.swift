@@ -4,6 +4,17 @@ import Foundation
 /// `chat.txt` in its format, plus each downloaded photo, video, voice note or file beside it,
 /// and each voice note's transcript as a `.txt` of the same name.
 public enum WhatsApp {
+    /// What opens the export panel. Off until she turns it on: a bare Left ⌘ tap fired on her way to ⌘Space.
+    public enum Shortcut: String, CaseIterable, Sendable {
+        case off
+        /// ⌃⌥E, beside polish's ⌃⌥P: E for export, from any app.
+        case controlOptionE
+        /// Left ⌘ tapped alone, only while WhatsApp is in front.
+        case leftCommand
+
+        public static let `default` = Shortcut.off
+    }
+
     public struct Chat: Equatable, Hashable, Identifiable, Sendable {
         public let id: Int64
         public let name: String

@@ -16,6 +16,7 @@ struct SettingsView: View {
     let meetings: MeetingController
     let navigation: SettingsNavigation
     let noteShortcutWorks: Bool
+    let useWhatsAppShortcut: (WhatsApp.Shortcut) -> Void
     let showGuide: () -> Void
     @Environment(\.language) private var language
 
@@ -55,7 +56,7 @@ struct SettingsView: View {
             case .journal: JournalSettings(model: model, noteShortcutWorks: noteShortcutWorks)
             case .meetings: MeetingsView(controller: meetings)
             case .awake: AwakeSettings(awake: awake)
-            case .dictation: DictationSettings(dictation: dictation)
+            case .dictation: DictationSettings(dictation: dictation, useWhatsAppShortcut: useWhatsAppShortcut)
             case .general: GeneralSettings(model: model, showGuide: showGuide)
             }
         }
