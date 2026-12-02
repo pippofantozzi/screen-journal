@@ -138,7 +138,7 @@ struct JournalSettings: View {
 
     /// Where the journal lives and how to build on it, for whichever agent she pastes it into.
     private func copyAgentPrompt() {
-        Clipboard.write(AgentBrief.prompt(root: model.store.root.path, language: language))
+        Clipboard.write(AgentBrief.prompt(root: JournalLocation.link.path, language: language))
         withAnimation(.spring(duration: 0.3)) { promptCopied = true }
         Task {
             try? await Task.sleep(for: .seconds(2.5))

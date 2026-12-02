@@ -7,6 +7,7 @@ enum Entry {
     static func main() {
         switch Launch.parse(CommandLine.arguments, timeZone: .current) {
         case .app:
+            JournalLocation.settle()
             ScreenJournalApp.main()
         case let .command(command, root):
             exit(JournalCLI(command: command, root: root).run())

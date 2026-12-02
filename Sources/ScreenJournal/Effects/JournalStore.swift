@@ -14,7 +14,7 @@ struct JournalStore: Sendable {
     let root: URL
     var timeZone: TimeZone { .current }
 
-    static let `default` = JournalStore(root: FileManager.default.homeDirectoryForCurrentUser.appending(path: "ScreenJournal"))
+    static let `default` = JournalStore(root: JournalLocation.root)
 
     var daysDir: URL { root.appending(path: "days") }
     func dayDir(_ day: String) -> URL { daysDir.appending(path: day) }
