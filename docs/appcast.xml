@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.15.5</title>
+      <description><![CDATA[Searching your Mac no longer turns up Screen Journal files: the journal now lives in a folder Spotlight skips, and ~/ScreenJournal still opens it.]]></description>
+      <pubDate>Wed, 02 Dec 2026 17:15:41 -0300</pubDate>
+      <sparkle:version>65</sparkle:version>
+      <sparkle:shortVersionString>0.15.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.15.5/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="mGPkXH8A0QjuhxPCQVQwHN8j9QR+YpUB3W8vASA69/fC/l6DcxMxf+W7yXmB3UGexpyG/9fEBO9lgI8xhrG+Bg==" length="18689194"/>
+    </item>
+    <item>
       <title>0.15.4</title>
       <description><![CDATA[WhatsApp export no longer pops up on Left ⌘: its shortcut is off by default. Turn on ⌃⌥E (or the old Left ⌘) in Settings → Dictation.]]></description>
       <pubDate>Tue, 01 Dec 2026 18:21:14 -0300</pubDate>
