@@ -13,8 +13,8 @@ private func session(at offset: TimeInterval, for duration: TimeInterval = 60, a
 }
 
 private func label(_ s: Session, work: Double = 1, automatable: Double = 0.5, task: String = "admin",
-                   def: String = setup.def, source: Label.Source = .model) -> Label {
-    Label(session: s.start, work: work, automatable: automatable, task: task, def: def, source: source)
+                   def: String = setup.def, source: Label.Source = .model, model: String? = nil) -> Label {
+    Label(session: s.start, work: work, automatable: automatable, task: task, def: def, source: source, model: model)
 }
 
 struct LabelSetupTests {
@@ -89,6 +89,70 @@ struct PendingTests {
 
     @Test func aCorrectionCountsAsAnswered() {
         #expect(Labeling.pending(sessions: [a], labels: [label(a, source: .agent)], def: setup.def).isEmpty)
+    }
+}
+
+struct ModelChangeTests {
+    let a = session(at: 0), b = session(at: 100), c = session(at: 200)
+
+    @Test func answersFromAnEarlierModelAreAskedAgainButCorrectionsStand() {
+        let labels = [label(a, source: .look, model: "old/model-1"), label(b, source: .agent, model: "old/model-1"),
+                      label(c, model: SystemOne.model)]
+        #expect(Labeling.pending(sessions: [a, b, c], labels: labels, def: setup.def) == [a])
+    }
+
+    @Test func answersThatDontNameTheirModelCountAsTheCurrentOnes() {
+        #expect(Labeling.pending(sessions: [a], labels: [label(a)], def: setup.def).isEmpty)
+    }
+
+    @Test func untilAskedAgainTheEarlierAnswerStillStands() {
+        #expect(Labeling.current([label(a, task: "design", model: "old/model-1")], def: setup.def)[a.start]?.task == "design")
+    }
+
+    @Test func theCurrentModelsAnswerBeatsAnEarlierOneThatSawTheScreenshot() {
+        let labels = [label(a, task: "design", source: .look, model: "old/model-1"), label(a, task: "admin", model: SystemOne.model)]
+        #expect(Labeling.current(labels, def: setup.def)[a.start]?.task == "admin")
+    }
+
+    @Test func anEarlierModelsLookIsTakenAgainWithTheScreenshot() {
+        #expect(Labeling.unseen(sessions: [a], labels: [label(a, source: .look, model: "old/model-1")], def: setup.def) == [a])
+    }
+
+        @Test func askingAgainSkipsOnlyCorrections() {
+        let labels = [label(a, source: .look), label(b, source: .agent)]
+        #expect(Labeling.askAgain(sessions: [a, b, c], labels: labels, def: setup.def) == [a, c])
+    }
+}
+
+struct PersonalTests {
+    let feed = session(at: 0, app: "Chrome", title: "YouTube"), sheet = session(at: 100, app: "Sheets", title: "Invoices")
+
+    @Test func dropsSessionsTheScreenshotShowedAreClearlyNotWork() {
+        let labels = [label(feed, work: 0.02, source: .look), label(sheet, work: 0.9, source: .look)]
+        #expect(Labeling.personal(sessions: [feed, sheet], labels: labels, def: setup.def, notes: []) == [feed])
+    }
+
+    @Test func aTextOnlyGuessIsNeverEnough() {
+        #expect(Labeling.personal(sessions: [feed], labels: [label(feed, work: 0, source: .model)], def: setup.def, notes: []).isEmpty)
+    }
+
+    @Test func herOwnCorrectionIsEnough() {
+        #expect(Labeling.personal(sessions: [feed], labels: [label(feed, work: 0, source: .agent)], def: setup.def, notes: []) == [feed])
+    }
+
+    @Test func doubtKeepsIt() {
+        #expect(Labeling.personal(sessions: [feed], labels: [label(feed, work: 0.2, source: .look)], def: setup.def, notes: []).isEmpty)
+    }
+
+    @Test func aSessionWithHerNoteStays() {
+        let labels = [label(feed, work: 0, source: .look)]
+        #expect(Labeling.personal(sessions: [feed], labels: labels, def: setup.def, notes: [feed.start + 30]).isEmpty)
+    }
+
+    @Test func aNoteFinishedJustAfterTheSessionStillKeepsIt() {
+        let labels = [label(feed, work: 0, source: .look)]
+        #expect(Labeling.personal(sessions: [feed], labels: labels, def: setup.def, notes: [feed.end + 120]).isEmpty)
+        #expect(Labeling.personal(sessions: [feed], labels: labels, def: setup.def, notes: [feed.end + 3600]) == [feed])
     }
 }
 

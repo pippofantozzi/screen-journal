@@ -1,7 +1,7 @@
 /// Files the app keeps in the journal root so a Claude Code session there knows how to read it.
 /// Bump `version` whenever the text changes; the app rewrites stale copies on launch.
 public enum JournalGuide {
-    public static let version = 15
+    public static let version = 16
     public static let marker = "<!-- screen-journal-guide v\(version) -->"
     /// A link the app refreshes at every launch to its own binary.
     public static let commandPath = ".claude/sj"
@@ -58,7 +58,7 @@ public enum JournalGuide {
     .claude/sj forget --term "<word>" --term "<variant>" [--apply]              # case/diacritic-insensitive; removes whole window visits containing a term
     .claude/sj tidy --keep-days 7 [--apply]                                      # per-day sizes; slims days older than N (never today) to session/visit/note images
     .claude/sj rebuild                                                            # regenerates sessions, summaries, digests, index.md, week.md
-    .claude/sj label [--day 2026-10-21] [--titles-only] [--apply]                # labels unlabelled sessions; prints time by task and where to look first
+    .claude/sj label [--day 2026-10-21 | --days 7] [--again] [--titles-only] [--apply]  # labels sessions the current model hasn't; --again re-asks all but corrections
     .claude/sj meetings list                                                      # lists recorded meetings, durations, and speakers
     .claude/sj meetings show <id>                                                 # prints a meeting's notes and speaker-attributed transcript
     ```
@@ -118,8 +118,11 @@ public enum JournalGuide {
     - `task`: one of `picked` in `labels.json`, or `other` when none fits. With nothing picked, the suggestions are used: design, content, planning, meeting, communication, outreach, research, admin, building, leisure.
     - `def`: fingerprint of everything the model was told; editing `about` or `tasks` asks every session again.
     - `source`: `model` (text only), `look` (answered with the screenshot), or `agent` for your corrections.
+    - `model`: the decision model that answered; missing on corrections and older rows. When the app's model changes, it asks the last 8 days again.
 
-    Per session a correction stands, else a `look` answer, else the latest line; `standing` in `journal.jq` does this.
+    Per session a correction stands, else the current model's `look` answer, else its latest line; `standing` in `journal.jq` does this.
+
+    On past days, sessions a `look` answer or a correction puts at 5% work or less are deleted after each sort (frames, app switches, screenshots), unless they hold a note: nothing there to automate. It waits until they have described their work, and they can turn it off in Settings → Journal.
 
     The dry run, `.claude/sj label`, prints time by task and **Where to look first**: windows ranked by duration × automatable × work. Start every search for automations there. It says which windows to read, not what happened: read their frames before claiming anything, and expect a few wrong answers.
 
@@ -245,8 +248,9 @@ public enum JournalGuide {
     # A row's window as the summaries name it: "App — Title", or "App"; "Unknown" is the desktop or a system screen.
     def window: [.app // "Unknown", (.windowTitle | stableTitle)] | map(select(. != null and . != "")) | join(" — ");
 
-    # The answer that stands per session, from slurped labels.jsonl rows asked like the latest one: a correction, else one that saw the screenshot, else the latest line.
-    def standing: (last.def) as $def | map(select(.def == $def)) | group_by(.session) | map((map(select(.source == "agent")) | last) // (map(select(.source == "look")) | last) // last);
+    # The answer that stands per session, from slurped labels.jsonl rows asked like the latest one: a correction, else the latest model's answer that saw the screenshot, else its latest line, else the latest line.
+    def standing: (last.def) as $def | (map(select(.model != null)) | last.model) as $model | map(select(.def == $def)) | group_by(.session)
+      | map((map(select(.source == "agent")) | last) // (map(select(.model == $model or .model == null)) as $fresh | ($fresh | map(select(.source == "look")) | last) // ($fresh | last)) // last);
 
     # A row in a terminal.
     def terminal: [.app, .bundleID] | map(. // "") | join(" ") | test("terminal|iterm|ghostty|warp"; "i");

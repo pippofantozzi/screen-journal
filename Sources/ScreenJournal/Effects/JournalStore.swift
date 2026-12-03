@@ -208,12 +208,13 @@ struct JournalStore: Sendable {
         dayNames().reduce(0) { $0 + size(day: $1) }
     }
 
-    /// Permanently removes a local time range from all overlapping days, deletes its screenshots, rebuilds summaries and prunes labels.
-    /// Returns the number of removed frames.
+    /// Permanently removes stretches of local time from every day they touch, deletes their screenshots,
+    /// rebuilds summaries and prunes labels. Returns the number of removed frames.
     @discardableResult
-    func forget(from: Date, to: Date) throws -> Int {
-        let first = day(of: from.addingTimeInterval(-86_400))
-        let last = day(of: to)
+    func forget(_ target: Forget.Target) throws -> Int {
+        guard let span = target.span else { return 0 }
+        let first = day(of: span.start.addingTimeInterval(-86_400))
+        let last = day(of: span.end)
         let days = dayNames().sorted().filter { $0 >= first && $0 <= last }
         var removed = 0
         for day in days {
@@ -221,7 +222,7 @@ struct JournalStore: Sendable {
             let onDisk = imagesOnDisk(day: day)
             let plan = Forget.plan(
                 frames: rows.frames, events: rows.events, sessions: rows.sessions,
-                imagesOnDisk: onDisk, target: .range(from: from, to: to)
+                imagesOnDisk: onDisk, target: target
             )
             let removedCount = rows.frames.count - plan.frames.count
             let changed = removedCount > 0 || rows.events.count != plan.events.count || !plan.deleteImages.isEmpty
@@ -233,6 +234,19 @@ struct JournalStore: Sendable {
             try pruneLabels(day: day)
         }
         return removed
+    }
+
+    /// Sessions clearly not her work on days before `today`, so she has a day to correct one in Your Week first.
+    /// None until she has described her work: without it, a client's Instagram reads as leisure.
+    func personalSessions(before today: String) throws -> [Session] {
+        let setup = try labelSetup().get()
+        guard !setup.about.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let def = setup.def
+        return try dayNames().filter { $0 < today }.flatMap { day in
+            let notes = try JournalCoding.decodeLines(EventRecord.self, from: read(dayDir(day).appending(path: "events.jsonl")))
+                .filter { $0.kind == .note }.map(\.at)
+            return Labeling.personal(sessions: try sessions(day: day), labels: try labels(day: day), def: def, notes: notes)
+        }
     }
 
     /// Slims redundant screenshots on past days older than `keepFullDays` (never touching today),
@@ -339,8 +353,12 @@ actor JournalWorker {
         try? store.purge(keepDays: max(1, retentionDays), today: today)
     }
 
-    func forget(from: Date, to: Date) throws -> Int {
-        try store.forget(from: from, to: to)
+    func forget(_ target: Forget.Target) throws -> Int {
+        try store.forget(target)
+    }
+
+    func personalSessions(before today: String) -> [Session] {
+        (try? store.personalSessions(before: today)) ?? []
     }
 
     func appendLabels(_ labels: [Label], day: String) throws {

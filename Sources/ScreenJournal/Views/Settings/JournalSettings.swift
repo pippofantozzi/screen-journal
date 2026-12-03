@@ -7,9 +7,10 @@ import UniformTypeIdentifiers
 struct JournalSettings: View {
     let model: AppModel
     let noteShortcutWorks: Bool
-    @AppStorage(Preferences.interval) private var interval = 10.0
+    @AppStorage(Preferences.interval) private var interval = Preferences.defaultInterval
     @AppStorage(Preferences.retentionDays) private var retentionDays = 30
     @AppStorage(Preferences.autoTidy) private var autoTidy = true
+    @AppStorage(Preferences.dropPersonal) private var dropPersonal = true
     @Environment(\.language) private var language
     @State private var about = ""
     @State private var picked: [String] = []
@@ -28,7 +29,7 @@ struct JournalSettings: View {
                     ForEach(Preferences.intervalOptions, id: \.self) { Text(language("%@ seconds", "\(Int($0))")).tag($0) }
                 }
                 Stepper(language("Keep the last %@ days", "\(retentionDays)"), value: $retentionDays, in: 3...180, step: 1)
-                Toggle(language("Slim screenshots after 7 days"), isOn: $autoTidy)
+                Toggle(language("Slim screenshots after 2 days"), isOn: $autoTidy)
             } header: {
                 Text(language("Capture"))
             } footer: {
@@ -72,6 +73,15 @@ struct JournalSettings: View {
                     })
                 }
                 Toggle(language("Send screenshots too"), isOn: $screenshots)
+                Toggle(language("Delete what's clearly not work"), isOn: $dropPersonal)
+                LabeledContent(language("Sort again")) {
+                    Menu(language("Sort again")) {
+                        Button(language("Last 7 days")) { model.sortAgain(.last(7)) }
+                        Button(language("Every day")) { model.sortAgain(.every) }
+                    }
+                    .fixedSize()
+                    .disabled(model.isSorting)
+                }
             } header: {
                 Text(language("Your work"))
             } footer: {

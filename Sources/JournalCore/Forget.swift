@@ -5,6 +5,23 @@ public enum Forget {
     public enum Target: Equatable, Sendable {
         /// Half-open: `from` included, `to` excluded.
         case range(from: Date, to: Date)
+        /// Several half-open stretches at once: sessions found clearly not work. Their app switches go;
+        /// gap markers and screenshots kept rows still show stay.
+        case periods([DateInterval])
+
+        var isCleanup: Bool {
+            if case .periods = self { true } else { false }
+        }
+
+        /// From the earliest start to the latest end it covers; nil for terms, which can be anywhere.
+        public var span: DateInterval? {
+            switch self {
+            case let .range(from, to): DateInterval(start: from, end: to)
+            case let .periods(periods):
+                periods.map(\.start).min().flatMap { start in periods.map(\.end).max().map { DateInterval(start: start, end: $0) } }
+            case .terms: nil
+            }
+        }
         /// Every visit, event and session mentioning any of these, ignoring case and accents.
         case terms([String])
     }
@@ -31,8 +48,11 @@ public enum Forget {
         let keptSessions = sessions.filter { !forgets($0, target, removedFrames: removedFrames) }
         let referenced = images(frames, sessions)
         let orphans = imagesOnDisk.filter { !referenced.contains($0) && takenDuring(removedFrames, $0) }
-        let doomed = Set(removedFrames.map(\.image))
-            .union(referenced.subtracting(images(keptFrames, keptSessions)))
+        let kept = images(keptFrames, keptSessions)
+        // Forgetting by hand means the pixels go too; clearing out what isn't work keeps what a kept row still shows.
+        let removedImages = Set(removedFrames.map(\.image))
+        let doomed = (target.isCleanup ? removedImages.subtracting(kept) : removedImages)
+            .union(referenced.subtracting(kept))
             .union(orphans)
         let keptReferences = keptFrames.map(\.image) + keptSessions.map(\.representativeFrame)
         return Plan(
@@ -49,6 +69,8 @@ public enum Forget {
         switch target {
         case let .range(from, to):
             Set(frames.indices.filter { overlaps(frames[$0].start, frames[$0].end, from, to) })
+        case let .periods(periods):
+            Set(frames.indices.filter { i in periods.contains { overlaps(frames[i].start, frames[i].end, $0.start, $0.end) } })
         case let .terms(terms):
             Set(Visits.indices(frames).filter { $0.contains { mentions(frames[$0], terms) } }.joined())
         }
@@ -57,6 +79,7 @@ public enum Forget {
     private static func forgets(_ event: EventRecord, _ target: Target) -> Bool {
         switch target {
         case let .range(from, to): from <= event.at && event.at < to
+        case let .periods(periods): event.kind == .appSwitch && periods.contains { $0.start <= event.at && event.at < $0.end }
         case let .terms(terms): mentions([event.app, event.windowTitle, event.text], terms)
         }
     }
@@ -65,6 +88,8 @@ public enum Forget {
         switch target {
         case let .range(from, to):
             overlaps(session.start, session.end, from, to)
+        case let .periods(periods):
+            periods.contains { overlaps(session.start, session.end, $0.start, $0.end) }
         case .terms:
             removedFrames.contains { f in
                 f.focused && f.bundleID == session.bundleID && WindowTitle.stable(f.windowTitle) == session.windowTitle

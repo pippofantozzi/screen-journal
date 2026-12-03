@@ -107,9 +107,21 @@ struct JournalCommandTests {
     }
 
     @Test func labelsEveryDayOrOneWithTextUnlessTitlesOnly() {
-        #expect(launch("label") == .command(.label(day: nil, titlesOnly: false, apply: false), root: nil))
+        #expect(launch("label") == .command(.label(days: .every, again: false, titlesOnly: false, apply: false), root: nil))
         #expect(launch("label", "--day", "2026-10-21", "--titles-only", "--apply")
-            == .command(.label(day: "2026-10-21", titlesOnly: true, apply: true), root: nil))
+            == .command(.label(days: .on("2026-10-21"), again: false, titlesOnly: true, apply: true), root: nil))
+    }
+
+    @Test func labelsTheLastDaysAgain() {
+        #expect(launch("label", "--days", "7", "--again", "--apply")
+            == .command(.label(days: .last(7), again: true, titlesOnly: false, apply: true), root: nil))
+    }
+
+    @Test func picksTheLatestCapturedDays() {
+        let captured = ["2026-10-22", "2026-10-20", "2026-10-21"]
+        #expect(DayChoice.last(2).pick(from: captured) == ["2026-10-21", "2026-10-22"])
+        #expect(DayChoice.every.pick(from: captured).count == 3)
+        #expect(DayChoice.on("2026-10-19").pick(from: captured).isEmpty)
     }
 
     @Test func keepsWhatTheVisionModelSawAndSaidAsEvalCases() {
@@ -123,6 +135,8 @@ struct JournalCommandTests {
         ["cases", "--out", "/tmp/cases", "--day", "today"],
         ["label", "--day", "yesterday"],
         ["label", "--day"],
+        ["label", "--days", "0"],
+        ["label", "--day", "2026-10-21", "--days", "3"],
         ["forget"],
         ["forget", "--from", "2026-10-21T19:00"],
         ["forget", "--from", "2026-10-21T19:00", "--to", "2026-10-21T18:00"],

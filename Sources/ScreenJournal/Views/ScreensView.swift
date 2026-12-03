@@ -149,7 +149,7 @@ private struct ScreenCard: View {
         }
         Button(language("Forget This Session"), role: .destructive) {
             Task {
-                await model.forget(from: screen.session.start, to: screen.session.end.addingTimeInterval(1))
+                await model.forget(.range(from: screen.session.start, to: screen.session.end.addingTimeInterval(1)))
             }
         }
     }

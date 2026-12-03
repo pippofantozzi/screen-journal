@@ -34,11 +34,13 @@ struct SessionSorter: Sendable {
     static let recentDays = 8
 
     /// The recent days' pending sessions, asked and kept, skipping days already settled under this setup.
-    func sortRecent(gateway: DecisionGateway, now: Date, skipping settled: Set<Settled>) async -> Result<Outcome, Error> {
+    /// With `again`, every session but her corrections on the chosen days, settled or not.
+    func sortRecent(gateway: DecisionGateway, now: Date, skipping settled: Set<Settled>, days choice: DayChoice = .last(recentDays),
+                    again: Bool = false) async -> Result<Outcome, Error> {
         do {
             let setup = try store.labelSetup().get()
-            let days = store.dayNames().sorted().suffix(Self.recentDays).filter { !settled.contains(Settled(day: $0, def: setup.def)) }
-            let asks = try await pending(days, setup: setup, now: now)
+            let days = choice.pick(from: store.dayNames()).filter { again || !settled.contains(Settled(day: $0, def: setup.def)) }
+            let asks = try await pending(days, setup: setup, again: again, now: now)
             return await sort(asks, setup: setup, gateway: gateway).map { outcome in
                 // A session can still be going until five minutes after midnight.
                 let past = store.day(of: now.addingTimeInterval(-Labeling.quiet))
@@ -52,21 +54,24 @@ struct SessionSorter: Sendable {
     }
 
     /// Each day read and parsed in parallel.
-    private func pending(_ days: [String], setup: LabelSetup, now: Date) async throws -> [Ask] {
+    private func pending(_ days: [String], setup: LabelSetup, again: Bool, now: Date) async throws -> [Ask] {
         try await withThrowingTaskGroup(of: [Ask].self) { group in
-            for day in days { group.addTask { try pending(day, setup: setup, titlesOnly: false, now: now) } }
+            for day in days { group.addTask { try pending(day, setup: setup, titlesOnly: false, again: again, now: now) } }
             return try await group.reduce(into: []) { $0 += $1 }
         }
     }
 
-    /// Unlabelled finished sessions, plus, when she allows screenshots, text-only ones the screenshot would tell more about.
-    func pending(_ day: String, setup: LabelSetup, titlesOnly: Bool, now: Date) throws -> [Ask] {
+    /// Finished sessions the current model hasn't answered, plus, when she allows screenshots, text-only ones the screenshot
+    /// would tell more about. With `again`, every finished session but her corrections.
+    func pending(_ day: String, setup: LabelSetup, titlesOnly: Bool, again: Bool, now: Date) throws -> [Ask] {
         let rows = try store.rows(day: day), labels = try store.labels(day: day)
         let sessions = rows.sessions
         let finished = Set(Labeling.finished(sessions, at: now).map(\.start))
-        let unlabelled = Set(Labeling.pending(sessions: sessions, labels: labels, def: setup.def).map(\.start)).intersection(finished)
+        let toAsk = again ? Labeling.askAgain(sessions: sessions, labels: labels, def: setup.def)
+            : Labeling.pending(sessions: sessions, labels: labels, def: setup.def)
+        let unlabelled = Set(toAsk.map(\.start)).intersection(finished)
         let unseen = setup.screenshots && !titlesOnly
-            ? Set(Labeling.unseen(sessions: sessions, labels: labels, def: setup.def).map(\.start)).intersection(finished) : []
+            ? Set((again ? toAsk : Labeling.unseen(sessions: sessions, labels: labels, def: setup.def)).map(\.start)).intersection(finished) : []
         return sessions.enumerated().compactMap { i, session in
             guard unlabelled.contains(session.start) || unseen.contains(session.start) else { return nil }
             let state = Self.state(at: i, of: sessions, frames: rows.frames, setup: setup, textLimit: titlesOnly ? 0 : 600)
@@ -93,7 +98,7 @@ struct SessionSorter: Sendable {
                     switch result.answers {
                     case .success(let a):
                         return Label(session: result.ask.session.start, work: a.work, automatable: a.automatable, task: a.task,
-                                     def: setup.def, source: result.source)
+                                     def: setup.def, source: result.source, model: DecisionGateway.model)
                     case .failure(let error):
                         failures.append(error.message)
                         failedDays.insert(day)
@@ -114,7 +119,8 @@ struct SessionSorter: Sendable {
         let answers: Result<SystemOne.Answers, LabelError>
     }
 
-    /// Sixteen requests in flight: each answers one session in about a second.
+    /// Eight requests in flight: each answers one session in about a second, and each screenshot is decoded and
+    /// re-encoded on her Mac while she works.
     private static func ask(_ asks: [Ask], kinds: [TaskKind], gateway: DecisionGateway) async -> [Answered] {
         await withTaskGroup(of: Answered.self) { group in
             var results: [Answered] = []
@@ -127,7 +133,7 @@ struct SessionSorter: Sendable {
                                     answers: await gateway.answers(ask.state, kinds: kinds, screenshot: screenshot))
                 }
             }
-            for _ in 0..<16 { start() }
+            for _ in 0..<8 { start() }
             for await result in group {
                 results.append(result)
                 start()

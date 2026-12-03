@@ -173,14 +173,22 @@ public struct Label: Codable, Equatable, Sendable {
     /// `LabelSetup.def` when asked.
     public let def: String
     public let source: Source
+    /// The decision model that answered; nil on corrections, and on answers from before models were recorded, which count as the current one's.
+    public let model: String?
 
-    public init(session: Date, work: Double, automatable: Double, task: String, def: String, source: Source) {
+    public init(session: Date, work: Double, automatable: Double, task: String, def: String, source: Source, model: String? = nil) {
         self.session = session
         self.work = work
         self.automatable = automatable
         self.task = task
         self.def = def
         self.source = source
+        self.model = model
+    }
+
+    /// Answered by a model the app no longer asks: asked again, and outranked by any answer from the current one.
+    func isStale(current: String) -> Bool {
+        source != .agent && model != nil && model != current
     }
 }
 
@@ -295,6 +303,11 @@ public enum SystemOne {
         let answers: [String: Answer]
     }
 
+    /// Reads text and screenshots, about a second a session. On the graded eval set (`scripts/decision-eval.py`) it got
+    /// 84% of sessions right on all three answers with the screenshot and 74% from text alone; `baseten/bison-1` (31B, three times the price) got 82% and 78%.
+    /// Changing it re-sorts the recent week: answers from another model are asked again.
+    public static let model = "baseten/groundhog-1"
+
     /// Where the state points at the screenshot; the service puts the image there.
     static let screenshotReference = "<<screen>>"
 
@@ -350,20 +363,44 @@ public enum Labeling {
         public let sessions: Int
     }
 
-    /// The answer that stands per session: a correction, else one that saw the screenshot, else the latest;
-    /// answers asked under another setup are dropped.
-    public static func current(_ labels: [Label], def: String) -> [Date: Label] {
+    /// The answer that stands per session: a correction, else the current model's over an earlier one's, then one that saw
+    /// the screenshot, else the latest; answers asked under another setup are dropped.
+    public static func current(_ labels: [Label], def: String, model: String = SystemOne.model) -> [Date: Label] {
+        func rank(_ label: Label) -> (Int, Int) { (label.isStale(current: model) ? 0 : 1, label.source.rank) }
         var current: [Date: Label] = [:]
         for label in labels where label.def == def {
-            if let standing = current[label.session], standing.source.rank > label.source.rank { continue }
+            if let standing = current[label.session], rank(standing) > rank(label) { continue }
             current[label.session] = label
         }
         return current
     }
 
-    public static func pending(sessions: [Session], labels: [Label], def: String) -> [Session] {
+    /// Sessions with no answer from the current model under the current setup.
+    public static func pending(sessions: [Session], labels: [Label], def: String, model: String = SystemOne.model) -> [Session] {
+        let answered = current(labels, def: def, model: model)
+        return sessions.filter { answered[$0.start].map { $0.isStale(current: model) } ?? true }
+    }
+
+    /// Everything but her corrections, for asking again after the model behind the same name got better.
+    public static func askAgain(sessions: [Session], labels: [Label], def: String) -> [Session] {
         let answered = current(labels, def: def)
-        return sessions.filter { answered[$0.start] == nil }
+        return sessions.filter { answered[$0.start]?.source != .agent }
+    }
+
+    /// A note is saved when she closes the panel, which can be after the session she wrote it about ended.
+    static let noteGrace: TimeInterval = 300
+
+    /// At most this likely to be work counts as clearly not.
+    public static let clearlyNotWork = 0.05
+
+    /// Sessions clearly not her work, by an answer that saw the screenshot or by her own correction: nothing there to automate,
+    /// so they leave the journal. A text-only guess is never enough, and a session holding one of her notes stays.
+    public static func personal(sessions: [Session], labels: [Label], def: String, notes: [Date]) -> [Session] {
+        let answered = current(labels, def: def)
+        return sessions.filter { session in
+            guard let label = answered[session.start], label.source != .model, label.work <= clearlyNotWork else { return false }
+            return !notes.contains { session.start <= $0 && $0 <= session.end + noteGrace }
+        }
     }
 
     /// The screenshot may go: nothing on screen was redacted, since a key would leave as pixels.
@@ -380,9 +417,12 @@ public enum Labeling {
     }
 
     /// Sessions whose standing answer hasn't seen the screenshot yet.
-    public static func unseen(sessions: [Session], labels: [Label], def: String) -> [Session] {
-        let answered = current(labels, def: def)
-        return sessions.filter { (answered[$0.start]?.source.rank ?? 0) < Label.Source.look.rank }
+    public static func unseen(sessions: [Session], labels: [Label], def: String, model: String = SystemOne.model) -> [Session] {
+        let answered = current(labels, def: def, model: model)
+        return sessions.filter { session in
+            guard let label = answered[session.start], !label.isStale(current: model) else { return true }
+            return label.source.rank < Label.Source.look.rank
+        }
     }
 
     /// Answers about sessions that still exist, for after a forget rebuilt them.

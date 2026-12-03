@@ -2,8 +2,8 @@ import Foundation
 
 public enum SessionBuilder {
     /// Folds focused frames into runs of the same app and window, by stable title (spinners and counters dropped).
-    /// The representative frame is the one that stayed on screen longest.
-    public static func sessions(from frames: [FrameRecord], maxGap: TimeInterval = 60) -> [Session] {
+    /// The representative frame is the one that stayed on screen longest. `maxGap` spans a skipped tick at 30 seconds.
+    public static func sessions(from frames: [FrameRecord], maxGap: TimeInterval = 90) -> [Session] {
         var sessions: [Session] = []
         var longest: TimeInterval = 0
         for frame in frames.filter(\.focused).sorted(by: { $0.start < $1.start }) {

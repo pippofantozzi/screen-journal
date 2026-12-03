@@ -13,6 +13,27 @@ func row(_ id: String, at offset: TimeInterval, for duration: TimeInterval = 10,
     )
 }
 
+struct ForgetPeriodsTests {
+    @Test func dropsEveryPeriodAndKeepsWhatLiesBetween() {
+        let frames = [row("a", at: 0), row("b", at: 10), row("c", at: 20), row("d", at: 30)]
+        let periods = [DateInterval(start: base, end: base + 10), DateInterval(start: base + 20, end: base + 30)]
+        let p = Forget.plan(frames: frames, events: [], sessions: [], imagesOnDisk: [], target: .periods(periods))
+        #expect(p.frames.map(\.id) == ["b", "d"])
+        #expect(p.deleteImages == ["frames/a.heic", "frames/c.heic"])
+    }
+
+    @Test func keepsAScreenshotAKeptRowStillShowsAndTheDaysGapMarkers() {
+        let frames = [row("a", at: 0), row("b", at: 10, image: "frames/a.heic")]
+        let events = [EventRecord(at: base + 5, kind: .appSwitch, app: "YouTube"), EventRecord(at: base + 8, kind: .idle)]
+        let p = Forget.plan(frames: frames, events: events, sessions: [], imagesOnDisk: [],
+                            target: .periods([DateInterval(start: base, end: base + 10)]))
+        #expect(p.frames.map(\.id) == ["b"])
+        #expect(p.deleteImages.isEmpty)
+        #expect(p.brokenReferences == 0)
+        #expect(p.events.map(\.kind) == [.idle])
+    }
+}
+
 struct ForgetRangeTests {
     let frames = [
         row("a", at: 0, text: "one"),

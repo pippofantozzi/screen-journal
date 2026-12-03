@@ -5,9 +5,7 @@ import JournalCore
 /// The key is `GatewayKey.current()`; it is never stored in the journal.
 struct DecisionGateway: Sendable {
     static let url = URL(string: "https://ai-gateway.vercel.sh/typesafe/v1/systemone")!
-    /// Reads text and screenshots, about a second a session. On the graded eval set (`scripts/decision-eval.py`) it got
-    /// 84% of sessions right on all three answers with the screenshot and 74% from text alone; `baseten/bison-1` (31B, three times the price) got 82% and 78%.
-    static let model = "baseten/groundhog-1"
+    static let model = SystemOne.model
     /// Every request goes only to providers that keep nothing, and none that train on prompts.
     /// Needs the key's Vercel team on Pro: on Hobby the gateway refuses every request with 403.
     static let zeroRetention = true

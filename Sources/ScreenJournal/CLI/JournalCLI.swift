@@ -38,7 +38,7 @@ struct JournalCLI {
         case let .forget(target, apply): return forget(target, apply: apply)
         case let .tidy(keepDays, apply): return tidy(keepDays: keepDays, apply: apply)
         case .rebuild: return withAppQuit { rebuild() }
-        case let .label(day, titlesOnly, apply): return label(day: day, titlesOnly: titlesOnly, apply: apply)
+        case let .label(days, again, titlesOnly, apply): return label(days, again: again, titlesOnly: titlesOnly, apply: apply)
         case let .cases(day, out, apply): return cases(day: day, out: URL(filePath: out), apply: apply)
         case .dictate, .whatsapp, .polish, .awake, .meetings: return 0
         }
@@ -272,20 +272,20 @@ struct JournalCLI {
 
     private typealias Ask = SessionSorter.Ask
 
-    private func label(day: String?, titlesOnly: Bool, apply: Bool) -> Int32 {
+    private func label(_ choice: DayChoice, again: Bool, titlesOnly: Bool, apply: Bool) -> Int32 {
         let setup: LabelSetup
         switch store.labelSetup() {
         case .success(let found): setup = found
         case .failure(let error): return failed(error)
         }
-        let days = day.map { [$0] } ?? store.dayNames().sorted()
-        guard days.allSatisfy(store.dayNames().contains) else {
-            print("No captured day \(day ?? "").")
+        let days = choice.pick(from: store.dayNames())
+        if case .on(let day) = choice, days.isEmpty {
+            print("No captured day \(day).")
             return 1
         }
         let asks: [Ask]
         let sorter = SessionSorter(store: store), now = Date()
-        do { asks = try days.flatMap { try sorter.pending($0, setup: setup, titlesOnly: titlesOnly, now: now) } } catch { return failed(error) }
+        do { asks = try days.flatMap { try sorter.pending($0, setup: setup, titlesOnly: titlesOnly, again: again, now: now) } } catch { return failed(error) }
 
         print(setup.about.isEmpty ? "No description of your work yet (Settings, or about in labels.json)." : "About your work: \(setup.about)")
         print("Task kinds: \(setup.kinds.map(\.name).joined(separator: ", ")).")

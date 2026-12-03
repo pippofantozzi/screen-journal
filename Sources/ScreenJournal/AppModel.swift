@@ -6,6 +6,7 @@ enum Preferences {
     static let interval = "captureInterval"
     static let retentionDays = "retentionDays"
     static let autoTidy = "autoTidyOldDays"
+    static let dropPersonal = "dropClearlyPersonal"
     static let excludedApps = "excludedBundleIDs"
     static let excludedKeywords = "excludedTitleKeywords"
     static let pausedUntil = "pausedUntil"
@@ -125,17 +126,27 @@ enum Preferences {
         UserDefaults.standard.stringArray(forKey: excludedKeywords) ?? []
     }
 
-    static let intervalOptions: [TimeInterval] = [5, 10, 15, 30, 60]
-    static let autoTidyKeepFullDays = 7
+    static let intervalOptions: [TimeInterval] = [10, 15, 30, 60]
+    /// Two snapshots a minute catch every window she settles in while costing a third of what every ten seconds did.
+    static let defaultInterval: TimeInterval = 30
+    static let autoTidyKeepFullDays = 2
 
     static let defaultExcludedApps = [
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
         "com.apple.keychainaccess", "com.apple.Passwords",
     ]
 
+    /// Every install moves to the new default once, since ten seconds slowed her Mac; a faster pick made after this stands.
+    static func raiseIntervalOnce() {
+        let d = UserDefaults.standard, done = "intervalRaisedTo30"
+        guard !d.bool(forKey: done) else { return }
+        if d.double(forKey: interval) < defaultInterval { d.removeObject(forKey: interval) }
+        d.set(true, forKey: done)
+    }
+
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
-            interval: 10.0, retentionDays: 30, autoTidy: true,
+            interval: defaultInterval, retentionDays: 30, autoTidy: true, dropPersonal: true,
             excludedApps: defaultExcludedApps, excludedKeywords: [String](),
             pausedUntil: 0.0, onboarded: false, askedContext: false,
             language: Language.default.rawValue, dictationKey: DictationKey.rightCommand.rawValue, dictationWords: [String](),
@@ -198,6 +209,7 @@ final class AppModel {
 
     init() {
         Preferences.registerDefaults()
+        Preferences.raiseIntervalOnce()
         let worker = JournalWorker(store: store)
         self.worker = worker
         recorder = Recorder(store: store, worker: worker)
@@ -225,6 +237,7 @@ final class AppModel {
     func start() {
         guard loop == nil else { return }
         try? store.installGuide()
+        Task.detached(priority: .utility) { WindowContext.releaseEnhancedInterface() }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         recorder.record(EventRecord(at: Date(), kind: .started, version: version))
         observeAppSwitches()
@@ -295,14 +308,14 @@ final class AppModel {
     func forgetRecent(minutes: Int) async -> Int {
         let now = Date()
         let from = now.addingTimeInterval(-Double(minutes) * 60)
-        return await forget(from: from, to: now)
+        return await forget(.range(from: from, to: now))
     }
 
-    /// Permanently removes a local time range (e.g. a single session from `ScreensView`).
+    /// Permanently removes stretches of local time (e.g. a single session from `ScreensView`).
     @discardableResult
-    func forget(from: Date, to: Date) async -> Int {
+    func forget(_ target: Forget.Target) async -> Int {
         await recorder.closeAll(at: Date())
-        let removed = (try? await worker.forget(from: from, to: to)) ?? 0
+        let removed = (try? await worker.forget(target)) ?? 0
         let today = store.day(of: Date())
         momentsToday = await worker.frameCount(day: today)
         bytesToday = await worker.size(day: today)
@@ -336,6 +349,16 @@ final class AppModel {
             return
         }
         runSort(gateway: gateway)
+    }
+
+    /// Asks the model about every session but her corrections on the chosen days, for when it got better under the same name.
+    func sortAgain(_ days: DayChoice) {
+        guard !isSorting else { return }
+        guard let gateway = DecisionGateway.configured() else {
+            lastSortError = Preferences.currentLanguage("Connect AI in Settings → General.")
+            return
+        }
+        runSort(gateway: gateway, days: days, again: true)
     }
 
     /// Settings changed what the model is told: sort again in two minutes, once she's likely done editing.
@@ -444,14 +467,14 @@ final class AppModel {
         runSort(gateway: gateway)
     }
 
-    private func runSort(gateway: DecisionGateway) {
+    private func runSort(gateway: DecisionGateway, days: DayChoice = .last(SessionSorter.recentDays), again: Bool = false) {
         lastSort = Date()
         isSorting = true
         lastSortError = nil
         let sorter = SessionSorter(store: store)
         let settled = settled
         Task {
-            switch await sorter.sortRecent(gateway: gateway, now: Date(), skipping: settled) {
+            switch await sorter.sortRecent(gateway: gateway, now: Date(), skipping: settled, days: days, again: again) {
             case .success(let outcome):
                 self.settled.formUnion(outcome.settled)
                 if let first = outcome.failures.first {
@@ -463,8 +486,17 @@ final class AppModel {
             case .failure(let error):
                 self.lastSortError = error.localizedDescription
             }
+            await self.dropPersonal()
             self.isSorting = false
         }
+    }
+
+    /// Sessions the model saw were clearly not her work leave the journal: nothing there to automate.
+    private func dropPersonal() async {
+        guard defaults.bool(forKey: Preferences.dropPersonal) else { return }
+        let personal = await worker.personalSessions(before: store.day(of: Date()))
+        guard !personal.isEmpty else { return }
+        await forget(.periods(personal.map { DateInterval(start: $0.start, end: $0.end) }))
     }
 
     private func friendlySortError(_ message: String) -> String {

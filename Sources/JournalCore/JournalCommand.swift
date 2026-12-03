@@ -43,12 +43,31 @@ public enum Launch: Equatable, Sendable {
     }
 }
 
+/// Which captured days a command reads.
+public enum DayChoice: Equatable, Sendable {
+    case every
+    case on(String)
+    /// The latest `n` captured days.
+    case last(Int)
+
+    /// The chosen ones among `captured`, oldest first.
+    public func pick(from captured: [String]) -> [String] {
+        let days = captured.sorted()
+        switch self {
+        case .every: return days
+        case .on(let day): return days.filter { $0 == day }
+        case .last(let n): return Array(days.suffix(n))
+        }
+    }
+}
+
 public enum JournalCommand: Equatable, Sendable {
     case forget(Forget.Target, apply: Bool)
     case tidy(keepDays: Int, apply: Bool)
     case rebuild
-    /// Asks the decision model about sessions not yet answered under the current `labels.json`; `day` nil means every day.
-    case label(day: String?, titlesOnly: Bool, apply: Bool)
+    /// Asks the decision model about sessions not yet answered under the current `labels.json` by the current model;
+    /// `again` asks every session but her corrections, for when the model behind the same name got better.
+    case label(days: DayChoice, again: Bool, titlesOnly: Bool, apply: Bool)
     /// Asks the decision model about every session with a screenshot it may see, and keeps each request and reply
     /// in `out` as an eval case; writes no labels.
     case cases(day: String?, out: String, apply: Bool)
@@ -84,7 +103,7 @@ public enum JournalCommand: Equatable, Sendable {
       ScreenJournal forget --term <word> [--term …] [--apply]
       ScreenJournal tidy --keep-days 7 [--apply]
       ScreenJournal rebuild
-      ScreenJournal label [--day 2026-10-21] [--titles-only] [--apply]
+      ScreenJournal label [--day 2026-10-21 | --days 7] [--again] [--titles-only] [--apply]
       ScreenJournal cases --out <folder> [--day 2026-10-21] [--apply]
       ScreenJournal dictate --audio <file.wav> [--selection <text>] [--word <name> …] [--language portuguese|english|automatic]
       ScreenJournal whatsapp [--chat <name>] [--last 200] [--out <folder>]
@@ -136,8 +155,18 @@ public enum JournalCommand: Equatable, Sendable {
     }
 
     private static func label(_ options: inout Options) -> Result<JournalCommand, Usage> {
-        let apply = options.flag("--apply"), titlesOnly = options.flag("--titles-only")
-        return day(&options).map { .label(day: $0, titlesOnly: titlesOnly, apply: apply) }
+        let apply = options.flag("--apply"), titlesOnly = options.flag("--titles-only"), again = options.flag("--again")
+        let last = options.take("--days")
+        return day(&options).flatMap { day in
+            switch (day, last) {
+            case (nil, nil): return .success(.label(days: .every, again: again, titlesOnly: titlesOnly, apply: apply))
+            case let (day?, nil): return .success(.label(days: .on(day), again: again, titlesOnly: titlesOnly, apply: apply))
+            case let (nil, last?):
+                guard let n = Int(last), n > 0 else { return fail("--days needs a whole number of days, 1 or more.") }
+                return .success(.label(days: .last(n), again: again, titlesOnly: titlesOnly, apply: apply))
+            case (_?, _?): return fail("Give --day or --days, not both.")
+            }
+        }
     }
 
     private static func cases(_ options: inout Options) -> Result<JournalCommand, Usage> {

@@ -23,11 +23,15 @@ enum WindowContext {
     }
 
     /// The focused window's folder, file or page; nil without the grant or when the app says nothing.
+    /// Only browsers are walked for a page address: walking any other app costs it hundreds of calls a frame for nothing.
     static func place(of pid: pid_t) -> String? {
-        guard isTrusted, let window = focusedWindow(of: pid) else { return nil }
+        guard isTrusted else { return nil }
+        let browser = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(MeetingDetector.browserBundles.contains) ?? false
+        guard let window = value(accessibleApp(pid, buildingTree: browser), kAXFocusedWindowAttribute) as! AXUIElement? else { return nil }
         if let document = document(of: window) {
             return Place.from(document: document, pageURL: nil, addressBar: nil, home: NSHomeDirectory())
         }
+        guard browser else { return nil }
         let elements = elements(of: window, limit: 400, maxDepth: 12)
         let toolbarBottom = frame(of: window).minY + 160
         let page = elements.first { $0.role == "AXWebArea" && $0.url != nil }?.url
@@ -35,14 +39,11 @@ enum WindowContext {
         return Place.from(document: nil, pageURL: page, addressBar: addressBar, home: NSHomeDirectory())
     }
 
-    static func focusedWindow(of pid: pid_t) -> AXUIElement? {
-        value(accessibleApp(pid), kAXFocusedWindowAttribute) as! AXUIElement?
-    }
-
     /// The element that takes typing in the frontmost app, e.g. a text field; nil without the grant.
     static func focusedElement() -> AXUIElement? {
         guard isTrusted, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
-        return value(accessibleApp(pid), kAXFocusedUIElementAttribute) as! AXUIElement?
+        // Rare and asked for: worth Chromium's tree, so a highlight in Chrome or Slack is read without ⌘C.
+        return value(accessibleApp(pid, buildingTree: true), kAXFocusedUIElementAttribute) as! AXUIElement?
     }
 
     /// Its highlighted text: "" when nothing is highlighted, nil when the app doesn't say.
@@ -50,12 +51,25 @@ enum WindowContext {
         value(element, kAXSelectedTextAttribute) as? String
     }
 
-    private static func accessibleApp(_ pid: pid_t) -> AXUIElement {
+    /// Chromium builds its tree only for a client that asks. Never `AXEnhancedUserInterface`: that puts Chromium and Electron
+    /// apps in screen-reader mode for as long as they run, which slowed the whole Mac; Firefox pages go without an address.
+    private static func accessibleApp(_ pid: pid_t, buildingTree: Bool) -> AXUIElement {
         let app = AXUIElementCreateApplication(pid)
-        // Chromium and Electron build their tree only for a client that asks; Firefox-based browsers wait for a screen reader.
-        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        if buildingTree { AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
         return app
+    }
+
+    /// Takes running apps out of the screen-reader mode earlier versions put every frontmost app in, unless VoiceOver wants it;
+    /// browsers keep the light tree they're still asked for.
+    static func releaseEnhancedInterface() {
+        guard isTrusted, !NSWorkspace.shared.isVoiceOverEnabled else { return }
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+            if !(app.bundleIdentifier.map(MeetingDetector.browserBundles.contains) ?? false) {
+                AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanFalse)
+            }
+        }
     }
 
     /// The window's document (a file or folder, e.g. a terminal's working directory), as a URL string.
