@@ -6,6 +6,7 @@ import SQLite3
 /// Only media the Mac app downloaded is on disk.
 struct WhatsAppStore {
     enum Failure: Error, Equatable {
+        case selectionChanged
         case notInstalled
         case unreadable(String)
     }
@@ -32,45 +33,112 @@ struct WhatsAppStore {
         }
     }
 
-    /// The chat's last `count` messages that have something to export, oldest first.
-    /// A group member is named as saved in WhatsApp's contacts (when ContactsV2.sqlite is available), else by their profile name;
-    /// `ZCONTACTNAME` is empty and a message's `ZPUSHNAME` is encoded.
-    static func messages(in chat: WhatsApp.Chat, last count: Int) -> Result<[WhatsApp.Message], Failure> {
-        query { hasContacts in
+    struct Preview: Sendable {
+        let id: Int64
+        let date: Date
+        let sender: WhatsApp.Sender
+        let body: String
+        let searchable: String
+        let media: WhatsApp.Media?
+    }
+
+    enum Selection: Sendable {
+        case last(Int)
+        case range([Int64])
+    }
+
+    private static func predicate(_ chat: WhatsApp.Chat) -> String {
+        let types = WhatsApp.exportedTypes.map(String.init).joined(separator: ",")
+        return "m.ZCHATSESSION = \(chat.id) AND m.ZMESSAGETYPE IN (\(types))"
+    }
+
+    private static let newestFirst = "ORDER BY m.ZMESSAGEDATE DESC, m.Z_PK DESC"
+
+    private static func messageRows<T>(in chat: WhatsApp.Chat, through: String = "", limit: String = "",
+                                       read: (Row) -> T) -> Result<[T], Failure> {
+        query({ hasContacts in
             let contactLookup = hasContacts
                 ? "(SELECT ZFULLNAME FROM contacts.ZWAADDRESSBOOKCONTACT WHERE ZLID = g.ZMEMBERJID OR ZWHATSAPPID = g.ZMEMBERJID LIMIT 1),"
                 : ""
             return """
-                SELECT m.ZMESSAGEDATE, m.ZISFROMME, m.ZMESSAGETYPE, m.ZTEXT, i.ZTITLE, i.ZMEDIALOCALPATH,
+                SELECT m.ZMESSAGEDATE, m.ZISFROMME, m.ZMESSAGETYPE, COALESCE(m.ZTEXT, i.ZTITLE), i.ZMEDIALOCALPATH,
                        CASE WHEN g.Z_PK IS NOT NULL THEN COALESCE(
                            \(contactLookup)
                            (SELECT ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID = g.ZMEMBERJID LIMIT 1),
-                           'Unknown') END
+                           'Unknown') END, m.Z_PK
                 FROM ZWAMESSAGE m
                 LEFT JOIN ZWAMEDIAITEM i ON i.Z_PK = m.ZMEDIAITEM
                 LEFT JOIN ZWAGROUPMEMBER g ON g.Z_PK = m.ZGROUPMEMBER
-                WHERE m.ZCHATSESSION = \(chat.id) AND m.ZMESSAGETYPE IN (\(WhatsApp.exportedTypes.map(String.init).joined(separator: ",")))
-                ORDER BY m.ZMESSAGEDATE DESC LIMIT \(max(0, count))
+                WHERE \(predicate(chat)) \(through)
+                \(newestFirst) \(limit)
                 """
-        } read: { row -> WhatsApp.Message in
+        }, read: read)
+    }
+
+    static func previews(in chat: WhatsApp.Chat) async -> Result<[Preview], Failure> {
+        messageRows(in: chat) { row in
+            var body = row.text(3) ?? ""
             var media: WhatsApp.Media?
             if case .media(let kind) = WhatsApp.content(ofType: Int(row.int(2))) {
-                let file = row.text(5).flatMap { FileManager.default.fileExists(atPath: messageFolder.appending(path: $0).path) ? $0 : nil }
+                media = WhatsApp.Media(kind: kind, file: row.text(4))
+                body = "[\(kind.rawValue)] " + body
+            }
+            return Preview(id: row.int(6), date: row.date, sender: row.sender, body: body,
+                           searchable: WhatsApp.searchText(body), media: media)
+        }
+    }
+
+    static func estimate(_ rows: ArraySlice<Preview>) async -> WhatsApp.Estimate {
+        var result = WhatsApp.Estimate()
+        for row in rows {
+            if Task.isCancelled { break }
+            guard let media = row.media else { continue }
+            let size = media.file.flatMap { path in
+                try? messageFolder.appending(path: path).resourceValues(forKeys: [.fileSizeKey]).fileSize
+            }
+            result.include(kind: media.kind, bytes: size.map(Int64.init))
+        }
+        return result
+    }
+
+    static func messages(in chat: WhatsApp.Chat, selection: Selection) -> Result<[WhatsApp.Message], Failure> {
+        let count: Int
+        let through: String
+        switch selection {
+        case .last(let limit):
+            count = max(0, limit)
+            through = ""
+        case .range(let ids):
+            guard let latest = ids.first else { return .failure(.selectionChanged) }
+            count = ids.count
+            through = "AND (m.ZMESSAGEDATE, m.Z_PK) <= (SELECT ZMESSAGEDATE, Z_PK FROM ZWAMESSAGE WHERE Z_PK = \(latest))"
+        }
+        var found: [Int64] = []
+        return messageRows(in: chat, through: through, limit: "LIMIT \(count)") { row -> WhatsApp.Message in
+            found.append(row.int(6))
+            var media: WhatsApp.Media?
+            if case .media(let kind) = WhatsApp.content(ofType: Int(row.int(2))) {
+                let file = row.text(4).flatMap { FileManager.default.fileExists(atPath: messageFolder.appending(path: $0).path) ? $0 : nil }
                 media = WhatsApp.Media(kind: kind, file: file)
             }
             return WhatsApp.Message(
-                date: epoch.addingTimeInterval(row.double(0)),
-                from: row.int(1) == 1 ? .you : .member(row.text(6)),
-                text: row.text(3) ?? row.text(4),
+                date: row.date,
+                from: row.sender,
+                text: row.text(3),
                 media: media
             )
-        }.map { $0.reversed() }
+        }.flatMap { messages in
+            if case .range(let expected) = selection, expected != found { return .failure(.selectionChanged) }
+            return .success(messages.reversed())
+        }
     }
 
     // MARK: SQLite
 
     struct Row {
         let statement: OpaquePointer
+        var date: Date { epoch.addingTimeInterval(double(0)) }
+        var sender: WhatsApp.Sender { int(1) == 1 ? .you : .member(text(5)) }
         func int(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
         func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
         func text(_ column: Int32) -> String? { sqlite3_column_text(statement, column).map { String(cString: $0) } }
@@ -101,7 +169,13 @@ struct WhatsAppStore {
             return .failure(.unreadable(String(cString: sqlite3_errmsg(db))))
         }
         var rows: [T] = []
-        while sqlite3_step(statement) == SQLITE_ROW { rows.append(read(Row(statement: statement))) }
-        return .success(rows)
+        while !Task.isCancelled {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: rows.append(read(Row(statement: statement)))
+            case SQLITE_DONE: return .success(rows)
+            default: return .failure(.unreadable(String(cString: sqlite3_errmsg(db))))
+            }
+        }
+        return .failure(.selectionChanged)
     }
 }

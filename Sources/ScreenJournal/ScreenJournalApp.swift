@@ -223,7 +223,7 @@ final class WindowPresenter {
         }
         let chats = WhatsAppStore.chats()
         let open = WhatsApp.chat(named: WhatsAppWindow.openChatName(), among: (try? chats.get()) ?? [])
-        showPanel("whatsapp", title: language("Export WhatsApp chat"), size: CGSize(width: 440, height: 340)) {
+        showPanel("whatsapp", title: language("Export WhatsApp chat"), size: CGSize(width: 780, height: 550)) {
             WhatsAppExportView(chats: chats, open: open) { [weak self] in self?.close("whatsapp") }
         }
     }

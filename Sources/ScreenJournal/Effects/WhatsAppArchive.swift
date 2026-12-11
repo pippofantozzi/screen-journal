@@ -1,7 +1,7 @@
 import Foundation
 import JournalCore
 
-/// Writes a chat's last messages as `<chat> <date>.zip` holding a folder of `chat.txt`, the media files
+/// Writes a chat's selected messages as `<chat> <date>.zip` holding a folder of `chat.txt`, the media files
 /// and a transcript beside each voice note.
 enum WhatsAppArchive {
     struct Saved: Equatable {
@@ -26,13 +26,13 @@ enum WhatsAppArchive {
 
     static func save(
         _ chat: WhatsApp.Chat,
-        last count: Int,
+        selection: WhatsAppStore.Selection,
         to folder: URL = downloads,
         transcribeVoiceNotes: Bool = true,
         onProgress: (@Sendable (_ done: Int, _ total: Int) -> Void)? = nil
     ) async -> Result<Saved, Failure> {
         let messages: [WhatsApp.Message]
-        switch WhatsAppStore.messages(in: chat, last: count) {
+        switch WhatsAppStore.messages(in: chat, selection: selection) {
         case .success(let found): messages = found
         case .failure(let failure): return .failure(.store(failure))
         }

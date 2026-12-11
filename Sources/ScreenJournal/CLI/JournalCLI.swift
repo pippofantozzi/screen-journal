@@ -522,7 +522,7 @@ struct JournalCLI {
             print(wanted.map { "No WhatsApp chat named \($0)." } ?? "No chat open in WhatsApp; name one with --chat.")
             return 1
         }
-        switch blocking({ await WhatsAppArchive.save(chat, last: last, to: out) }) {
+        switch blocking({ await WhatsAppArchive.save(chat, selection: .last(last), to: out) }) {
         case .success(let saved):
             print("Saved \(saved.messages) messages from \(chat.name) to \(saved.zip.path).")
             if saved.missing > 0 { print("\(saved.missing) media files were never downloaded to this Mac and are marked omitted.") }

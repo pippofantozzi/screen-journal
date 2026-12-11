@@ -1,6 +1,6 @@
 import Foundation
 
-/// A WhatsApp chat's last messages as a folder WhatsApp's own "Export chat" would make:
+/// A WhatsApp chat's selected messages as a folder WhatsApp's own "Export chat" would make:
 /// `chat.txt` in its format, plus each downloaded photo, video, voice note or file beside it,
 /// and each voice note's transcript as a `.txt` of the same name.
 public enum WhatsApp {
@@ -24,6 +24,57 @@ public enum WhatsApp {
             self.id = id
             self.name = name
             self.lastMessage = lastMessage
+        }
+    }
+
+    /// Positions in the full chat, newest first. An unset end includes the latest message.
+    public struct Bounds: Sendable {
+        public private(set) var start: Int?
+        public var end: Int?
+
+        public init() {}
+
+        public mutating func start(at index: Int) {
+            start = index
+            if let end, end > index { self.end = nil }
+        }
+
+        public var indices: ClosedRange<Int>? {
+            let latest = end ?? 0
+            guard let start, latest >= 0, start >= latest else { return nil }
+            return latest...start
+        }
+    }
+
+    public static func searchText(_ text: String, copied: Bool = false) -> String {
+        var value = plain(text)
+        if copied {
+            value = value.replacingOccurrences(
+                of: #"^\[[^\]\n]*\d{1,2}:\d{2}[^\]\n]*\]\s+[^:\n]{1,100}:\s+"#,
+                with: "", options: .regularExpression)
+        }
+        return value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    public static func jump<Row>(in rows: [Row], since start: Date, date: (Row) -> Date) -> Int? {
+        rows.lastIndex { date($0) >= start }
+    }
+
+    public struct Estimate: Equatable, Sendable {
+        public private(set) var files = 0
+        public private(set) var voiceNotes = 0
+        public private(set) var missing = 0
+        public private(set) var bytes: Int64 = 0
+
+        public init() {}
+
+        public mutating func include(kind: MediaKind, bytes size: Int64?) {
+            guard let size else {
+                missing += 1
+                return
+            }
+            if kind == .audio { voiceNotes += 1 } else { files += 1 }
+            bytes += size
         }
     }
 

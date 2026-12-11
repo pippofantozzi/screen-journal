@@ -3,6 +3,43 @@ import Testing
 @testable import JournalCore
 
 struct WhatsAppTests {
+    @Test func messageBoundsUseUnfilteredNewestFirstPositions() {
+        var bounds = WhatsApp.Bounds()
+        #expect(bounds.indices == nil)
+        bounds.start(at: 7)
+        #expect(bounds.indices == 0...7)
+        bounds.end = 3
+        #expect(bounds.indices == 3...7)
+        bounds.start(at: 3)
+        #expect(bounds.indices == 3...3)
+        bounds.start(at: 1)
+        #expect(bounds.indices == 0...1)
+        bounds.end = 2
+        #expect(bounds.indices == nil)
+    }
+
+    @Test func copiedTextIgnoresFormattingAndDirectionMarks() {
+        #expect(WhatsApp.searchText(" \u{200e}Hello\n  there\t👋 ") == "Hello there 👋")
+        #expect(WhatsApp.searchText("[12:34, 1/2/26] Ana: Hello", copied: true) == "Hello")
+        #expect(WhatsApp.searchText("Food: pizza", copied: true) == "Food: pizza")
+    }
+
+    @Test func jumpFindsFirstMessageOnOrAfterDayInNewestFirstChat() {
+        let dates = [noon.addingTimeInterval(60), noon, noon.addingTimeInterval(-86400)]
+        #expect(WhatsApp.jump(in: dates, since: noon, date: { $0 }) == 1)
+        #expect(WhatsApp.jump(in: dates, since: noon.addingTimeInterval(-1), date: { $0 }) == 1)
+        #expect(WhatsApp.jump(in: dates, since: noon.addingTimeInterval(100), date: { $0 }) == nil)
+    }
+
+    @Test func estimateCountsOnlyDownloadedAttachmentsAndSeparatesAudio() {
+        var estimate = WhatsApp.Estimate()
+        estimate.include(kind: .audio, bytes: 64)
+        estimate.include(kind: .photo, bytes: 100)
+        estimate.include(kind: .video, bytes: nil)
+        #expect(estimate.files == 1 && estimate.voiceNotes == 1)
+        #expect(estimate.bytes == 164 && estimate.missing == 1)
+    }
+
     let utc = TimeZone(identifier: "UTC")!
     let noon = Date(timeIntervalSince1970: 1_793_361_600) // 2026-10-30 12:00:00 UTC
 
