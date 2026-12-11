@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.16.1</title>
+      <description><![CDATA[Choose a WhatsApp message to export from, optionally select an end, and preview the range before saving. Paste copied text to find a message, jump to a date, and see downloaded media size, voice notes and unavailable attachments.]]></description>
+      <pubDate>Fri, 11 Dec 2026 19:03:35 -0300</pubDate>
+      <sparkle:version>69</sparkle:version>
+      <sparkle:shortVersionString>0.16.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.16.1/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="4wBGZPvJ7jDthYjgiH7/Wv9gZRGexfOne6tK79NLJq19kPKny2xUEvx4wJiHmREqtFXf0MFxeeAEcc5gloMQBw==" length="18893189"/>
+    </item>
+    <item>
       <title>0.16.0</title>
       <description><![CDATA[Fixes apps like Chrome and Slack feeling slow while Screen Journal runs. Snapshots every 30 seconds instead of 10. Sort again with newer models (Settings → Your work). Sessions clearly not work are deleted from past days, and screenshots slim after 2 days.]]></description>
       <pubDate>Thu, 03 Dec 2026 17:21:55 -0300</pubDate>
