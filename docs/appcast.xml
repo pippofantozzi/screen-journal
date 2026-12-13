@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.16.2</title>
+      <description><![CDATA[Screen Journal no longer runs Claude on a daily schedule.]]></description>
+      <pubDate>Sun, 13 Dec 2026 15:48:08 -0300</pubDate>
+      <sparkle:version>71</sparkle:version>
+      <sparkle:shortVersionString>0.16.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.16.2/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="MIfgQdhRMhJhsYmtjrRUmgWRXfa5itIJIaGvJWNBJRCwOU8ZA9B188z8X+NRWmvMz+RY7drlm9fQVfx4j/ECAg==" length="18892947"/>
+    </item>
+    <item>
       <title>0.16.1</title>
       <description><![CDATA[Choose a WhatsApp message to export from, optionally select an end, and preview the range before saving. Paste copied text to find a message, jump to a date, and see downloaded media size, voice notes and unavailable attachments.]]></description>
       <pubDate>Fri, 11 Dec 2026 19:03:35 -0300</pubDate>
