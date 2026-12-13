@@ -3,7 +3,7 @@ import JournalCore
 import os
 
 /// Where the journal is on disk: the real folder ends in `.noindex`, which Spotlight skips, and `~/ScreenJournal` links to it
-/// so she, Claude Code and the autopilot job keep using the same path.
+/// so she and Claude Code keep using the same path.
 enum JournalLocation {
     static let link = FileManager.default.homeDirectoryForCurrentUser.appending(path: "ScreenJournal")
     static let hidden = URL.applicationSupportDirectory.appending(path: "ScreenJournal/Journal.noindex")

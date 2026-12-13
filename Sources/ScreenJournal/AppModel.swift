@@ -237,7 +237,10 @@ final class AppModel {
     func start() {
         guard loop == nil else { return }
         try? store.installGuide()
-        Task.detached(priority: .utility) { WindowContext.releaseEnhancedInterface() }
+        Task.detached(priority: .utility) {
+            WindowContext.releaseEnhancedInterface()
+            RetiredAutopilotJob.remove()
+        }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         recorder.record(EventRecord(at: Date(), kind: .started, version: version))
         observeAppSwitches()

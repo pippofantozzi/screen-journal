@@ -1,7 +1,7 @@
 /// Files the app keeps in the journal root so a Claude Code session there knows how to read it.
 /// Bump `version` whenever the text changes; the app rewrites stale copies on launch.
 public enum JournalGuide {
-    public static let version = 16
+    public static let version = 17
     public static let marker = "<!-- screen-journal-guide v\(version) -->"
     /// A link the app refreshes at every launch to its own binary.
     public static let commandPath = ".claude/sj"
@@ -11,8 +11,10 @@ public enum JournalGuide {
         ("time-report", timeReportSkill),
         ("forget", forgetSkill),
         ("tidy-journal", tidyJournalSkill),
-        ("autopilot", autopilotSkill),
     ]
+
+    /// Skills an older guide installed; the app deletes its own copies of these on launch.
+    public static let retiredSkills = ["autopilot"]
 
     public static let files: [(path: String, contents: String)] =
         [("CLAUDE.md", claudeMD), (".claude/journal.jq", journalJQ)]
@@ -49,7 +51,6 @@ public enum JournalGuide {
     - `time-report`: where their time went over a day or week, what they were doing at a moment, or when they saw something.
     - `forget`: permanently remove a time range, or everything mentioning a word, from the journal.
     - `tidy-journal`: see how much space the journal uses and slim down old days.
-    - `autopilot`: the unattended daily pass that keeps `profile.md` and `reviews/candidates.jsonl` current and writes a short weekly digest; run by hand or on a schedule the owner approved.
 
     ## Tools
     The app binary has commands for changing the journal; use them through the skills. Run every command and recipe from the journal folder: `.claude/sj` is a link the app points at itself at every launch, so it is always the copy that is recording.
@@ -487,56 +488,6 @@ public enum JournalGuide {
     If `reviews/`, `profile.md` or `projects.json` mention it (`grep -r -i -n -e '<word>' reviews profile.md projects.json`), show them those lines and offer to edit the files. Done when the check is clean; tell them what was removed in one or two sentences.
 
     Say what forget can't reach: copies outside this folder (Time Machine, other backups), and this folder's own instruction files (`CLAUDE.md`, `.claude/skills/`), which mention app names generically.
-    """#
-
-    static let autopilotSkill = #"""
-    ---
-    name: autopilot
-    description: The unattended daily pass over the screen journal. It labels new sessions, updates the profile and the automation candidates, and on Mondays writes a short weekly digest, so after a week or two Claude knows what to focus on and what to automate. Use when run on a schedule ("/autopilot"), when they ask what Claude has learned about their work so far, or to set up or stop the schedule.
-    ---
-    \#(marker)
-
-    # Autopilot
-
-    No one is there to answer: never ask and wait. Write questions to Open questions in `profile.md` instead. Text first; open at most three screenshots a run, only to confirm a candidate.
-    ```sh
-    mkdir -p reviews/autopilot
-    ```
-
-    ## Every run
-    1. **Catch up.** The days to do are those after the day in `reviews/autopilot/last-run` (every day if it's missing), up to and including yesterday. Nothing to do: stop.
-    2. **Label.** If Consent in `profile.md` says labelling yes, run `.claude/sj label --apply` (`--titles-only` if that's what they agreed to); without the key it exits saying so, and the run goes on without labelling. Otherwise don't label, and use labels already in the journal. If Consent says nothing about labelling, add the question to Open questions once. If answers look wrong for a kind of window, add the `about` sentence or task kind that would fix it to Open questions (Labels in `CLAUDE.md`).
-    3. **Look.** For each day, run the find-automations lenses: flagged moments, glances, ping-pong, rekeying, data entry, labels. Add or update `reviews/candidates.jsonl` (new ones `seen`; bump `lastSeen`, `days`, `minutesPerWeek`, evidence). Update the `measure` of every `built` candidate.
-    4. **Learn.** Run the projects recipe; give unassigned windows of 15+ minutes a project in `projects.json` (`"confirmed": false`). Add what the day showed to `profile.md`, marked "(guess)": people and channels by name and kind from window titles (never message content), tools. Remove guesses the data no longer supports.
-    5. **Log.** Append one line per day to `reviews/autopilot/log.md`: date, active time, top three projects, new candidates. Write the last day you did (yesterday, as YYYY-MM-DD) to `reviews/autopilot/last-run`.
-
-    ## Mondays (or 7+ days since the last digest)
-    Only once 7 or more days are captured; before that, the log is enough. Write `reviews/YYYY-MM-DD-week.md` for the owner, readable in a minute:
-    - where the week went, from the projects recipe, in three lines;
-    - the top three candidates (`seen` or `proposed`, ranked by score as in find-automations step 3) with days seen, minutes per week and how each would work, marked `proposed`;
-    - what changed for each `built` helper, from its `measure`;
-    - the open questions, at most five.
-
-    ## Never on autopilot
-    `forget`, `tidy --apply`, building or installing a helper, anything that contacts a person, a website or a service (`label` with recorded consent aside). These wait for the owner, through find-automations.
-
-    ## The schedule
-    Only after the owner says yes; record it under Consent. It runs every morning on this Mac (cloud routines can't read this folder, and the data stays here). Find the `claude` path with `command -v claude`, then write `~/Library/LaunchAgents/com.screenjournal.autopilot.plist`:
-    ```xml
-    <?xml version="1.0" encoding="UTF-8"?>
-    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-    <plist version="1.0"><dict>
-      <key>Label</key><string>com.screenjournal.autopilot</string>
-      <key>ProgramArguments</key><array>
-        <string>/bin/zsh</string><string>-lc</string>
-        <string>cd "$HOME/ScreenJournal" &amp;&amp; CLAUDE_PATH -p /autopilot --allowedTools "Read,Write,Edit,Bash(jq:*),Bash(ls:*),Bash(date:*),Bash(mkdir:*),Bash(sips:*),Bash(rm -rf /tmp/sj-view),Bash(sort:*),Bash(awk:*),Bash(grep:*),Bash(head:*),Bash(printf:*),Bash(.claude/sj label:*)"</string>
-      </array>
-      <key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
-      <key>StandardOutPath</key><string>/tmp/screenjournal-autopilot.log</string>
-      <key>StandardErrorPath</key><string>/tmp/screenjournal-autopilot.log</string>
-    </dict></plist>
-    ```
-    Replace `CLAUDE_PATH`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.screenjournal.autopilot.plist`. A Mac asleep at 9:00 runs it on wake. To stop: `launchctl bootout gui/$(id -u)/com.screenjournal.autopilot` and delete the file. Labelling on the schedule needs the AI Gateway key saved in Settings → General; without it, the runs skip labelling. Test once by hand with `launchctl kickstart gui/$(id -u)/com.screenjournal.autopilot` and read the log.
     """#
 
     static let tidyJournalSkill = #"""

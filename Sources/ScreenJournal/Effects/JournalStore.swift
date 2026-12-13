@@ -37,15 +37,26 @@ struct JournalStore: Sendable {
         return relative
     }
 
-    /// Writes CLAUDE.md and the skill unless an up-to-date copy is already there,
+    /// Writes CLAUDE.md and the skills unless an up-to-date copy is already there, deletes retired skills the app wrote,
     /// and points `.claude/sj` at this binary so the guide's commands always run the copy that is recording.
     func installGuide() throws {
         try linkCommand()
+        removeRetiredSkills()
         for file in JournalGuide.files {
             let url = root.appending(path: file.path)
             if let existing = try? String(contentsOf: url, encoding: .utf8), !JournalGuide.shouldReplace(existing) { continue }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try file.contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// Only copies carrying the guide marker go, so a skill the owner wrote under a retired name stays.
+    private func removeRetiredSkills() {
+        for name in JournalGuide.retiredSkills {
+            let dir = root.appending(path: ".claude/skills/\(name)")
+            guard let contents = try? String(contentsOf: dir.appending(path: "SKILL.md"), encoding: .utf8),
+                  contents.contains("screen-journal-guide v") else { continue }
+            try? FileManager.default.removeItem(at: dir)
         }
     }
 

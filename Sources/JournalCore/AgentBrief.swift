@@ -66,7 +66,7 @@ public enum AgentBrief {
         - The simplest thing that works: a deterministic script beats an agent, a skill beats a long prompt, one job per skill.
         - **Skills**: `~/.claude/skills/<name>/SKILL.md` to work from any folder, or `\#(root)/.claude/skills/<name>/SKILL.md` when it's about the journal. Frontmatter with `name` (the folder's name) and a `description` of what it does and when to use it, in the words I'd actually say. Body: goal, numbered steps, done-when, rules. Scripts sit beside it and it calls them.
         - **Agents**: the fewest tools and permissions they need, read-only by default. Anything that sends, posts, pays or deletes either asks me first or drafts it for me to send.
-        - **Routines**: run on this Mac with launchd, since cloud runs can't read this folder; the `autopilot` skill shows the pattern, with a narrow `--allowedTools`. Ask before scheduling anything.
+        - **Routines**: run on this Mac with launchd, since cloud runs can't read this folder. Ask before scheduling anything.
         - **Connections**: tell me exactly what to click or run to connect each service (sign-in, OAuth, a key), then pause until I say it's done. Keys go in the Keychain or the tool's own settings, never in this chat, in this folder, or in a prompt.
         - Test each one on a real case from the journal before installing it, then walk me through its first real run until it works. Put a short README beside it: what it does, how to start it, how to turn it off.
         - Record it: under Built in `profile.md`, and as `built`, with its `measure`, in `reviews/candidates.jsonl`.
