@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.16.3</title>
+      <description><![CDATA[Screen Journal uses less memory after meetings, does less work in the background and slows speaker processing when your Mac runs hot.]]></description>
+      <pubDate>Mon, 14 Dec 2026 12:37:21 -0300</pubDate>
+      <sparkle:version>73</sparkle:version>
+      <sparkle:shortVersionString>0.16.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.16.3/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="gK4qweo45W8lZ9E8olsVL6wsBg2acD7Ns9RQSOUpAGYHJVB9bVzBHr5s9A6yWhVTjAjA88U5V5FMpwCSe351Bg==" length="18901729"/>
+    </item>
+    <item>
       <title>0.16.2</title>
       <description><![CDATA[Screen Journal no longer runs Claude on a daily schedule.]]></description>
       <pubDate>Sun, 13 Dec 2026 15:48:08 -0300</pubDate>
