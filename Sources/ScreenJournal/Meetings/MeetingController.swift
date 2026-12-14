@@ -397,8 +397,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         record.speakers = []
         record.analysis = nil
         record.status = .pendingTranscription
-        try? meetingStore.saveMeeting(record)
-        reload()
+        guard saveChanges(record) else { return }
         queueProcessing(meetingID: meetingID)
     }
 
@@ -416,25 +415,33 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             return
         }
         let pipeline = MeetingPipeline(meetingStore: meetingStore, journalStore: journalStore, gateway: gateway)
-        let notifyReload: @Sendable () -> Void = { [weak self] in
-            Task { @MainActor in self?.reload() }
-        }
-        Task.detached(priority: .utility) {
-            _ = await pipeline.reanalyze(meetingID: meetingID, customPrompt: customPrompt) { _ in
-                notifyReload()
+        Task(priority: .utility) {
+            _ = await pipeline.reanalyze(meetingID: meetingID, customPrompt: customPrompt) { [weak self] record in
+                Task { @MainActor in self?.updateMeeting(record) }
             }
-            notifyReload()
         }
     }
 
     // MARK: Meeting & People Editing
 
+    @discardableResult
+    private func saveChanges(_ record: MeetingRecord) -> Bool {
+        do {
+            try meetingStore.saveMeeting(record)
+            updateMeeting(record)
+            return true
+        } catch {
+            lastError = error.localizedDescription
+            reload()
+            return false
+        }
+    }
+
     func renameMeeting(id: String, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, var record = meetingStore.loadMeeting(id: id) else { return }
         record.title = trimmed
-        try? meetingStore.saveMeeting(record)
-        reload()
+        saveChanges(record)
     }
 
     func deleteMeeting(id: String) {
@@ -465,8 +472,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             )
         }
         guard let person = people.person(id: personID) else { return }
-        try? meetingStore.saveMeeting(record.assigning(speakerID: speakerID, personID: person.id, displayName: person.name))
-        reload()
+        guard saveChanges(record.assigning(speakerID: speakerID, personID: person.id, displayName: person.name)) else { return }
 
         if person.clipFilename == nil {
             keepVoiceClip(of: slot, in: record, for: person.id)
@@ -497,15 +503,13 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             )
         }
         let updated = record.assigning(speakerID: speakerID, personID: nil, displayName: name)
-        try? meetingStore.saveMeeting(updated)
-        reload()
+        saveChanges(updated)
     }
 
     func mergeSpeakers(meetingID: String, sourceSpeakerID: String, into targetSpeakerID: String) {
         guard let record = meetingStore.loadMeeting(id: meetingID) else { return }
         let updated = record.merging(sourceSpeakerID: sourceSpeakerID, into: targetSpeakerID)
-        try? meetingStore.saveMeeting(updated)
-        reload()
+        saveChanges(updated)
     }
 
     func editPerson(id: UUID, _ edit: (inout Person) -> Void) {
@@ -514,7 +518,6 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             edit(&person)
             return directory.upserting(person)
         }
-        reload()
     }
 
     func mergePeople(sourceID: UUID, into targetID: UUID) {
@@ -544,7 +547,6 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     func deletePerson(id: UUID) {
         meetingStore.deleteClip(filename: people.person(id: id)?.clipFilename)
         changePeople { $0.removing(id: id) }
-        reload()
     }
 
     private func changePeople(_ change: (PeopleDirectory) -> PeopleDirectory) {

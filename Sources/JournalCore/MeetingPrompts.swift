@@ -137,25 +137,26 @@ public enum MeetingOCRContext {
         to end: Date,
         maxChars: Int = 2500
     ) -> String {
-        let relevant = frames.filter { $0.end >= start && $0.start <= end && $0.secretOnScreen != true }
-        guard !relevant.isEmpty else { return "" }
-
+        let headerLimit = 12
+        let lineLimit = 60
         var windowHeaders: [String] = []
         var seenHeaders = Set<String>()
         var salientLines: [String] = []
         var seenLines = Set<String>()
 
-        for frame in relevant {
+        for frame in frames where frame.end >= start && frame.start <= end && frame.secretOnScreen != true {
+            if windowHeaders.count == headerLimit && salientLines.count == lineLimit { break }
             let headerParts = [frame.app, frame.windowTitle, frame.place]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            if !headerParts.isEmpty {
+            if windowHeaders.count < headerLimit && !headerParts.isEmpty {
                 let header = Secrets.redact(headerParts.joined(separator: " — "))
                 if seenHeaders.insert(header).inserted {
                     windowHeaders.append(header)
                 }
             }
 
+            guard salientLines.count < lineLimit else { continue }
             let rawLines: [String]
             if let text = frame.text {
                 rawLines = text.components(separatedBy: .newlines)
@@ -171,16 +172,17 @@ public enum MeetingOCRContext {
                 let key = trimmed.lowercased()
                 if seenLines.insert(key).inserted {
                     salientLines.append(trimmed)
+                    if salientLines.count == lineLimit { break }
                 }
             }
         }
 
         var parts: [String] = []
         if !windowHeaders.isEmpty {
-            parts.append("Windows on screen:\n" + windowHeaders.prefix(12).map { "- \($0)" }.joined(separator: "\n"))
+            parts.append("Windows on screen:\n" + windowHeaders.map { "- \($0)" }.joined(separator: "\n"))
         }
         if !salientLines.isEmpty {
-            parts.append("On-screen text excerpts:\n" + salientLines.prefix(60).joined(separator: "\n"))
+            parts.append("On-screen text excerpts:\n" + salientLines.joined(separator: "\n"))
         }
         let joined = parts.joined(separator: "\n\n")
         if joined.count <= maxChars { return joined }

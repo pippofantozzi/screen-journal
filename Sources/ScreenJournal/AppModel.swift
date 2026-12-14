@@ -520,10 +520,10 @@ final class AppModel {
         let autoTidyDays = defaults.bool(forKey: Preferences.autoTidy) ? Preferences.autoTidyKeepFullDays : nil
         let meetingAudioRetention = Preferences.currentMeetingsAudioRetentionDays
         let root = store.root
-        Task { [worker] in
+        Task.detached(priority: .background) { [worker] in
             await worker.catchUp(today: today, retentionDays: retention, autoTidyDays: autoTidyDays)
             if meetingAudioRetention > 0 {
-                MeetingStore(root: root).purgeExpiredAudio(keepDays: meetingAudioRetention)
+                await MeetingStore(root: root).purgeExpiredAudio(keepDays: meetingAudioRetention)
             }
         }
     }

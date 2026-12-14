@@ -60,6 +60,22 @@ struct MeetingPromptsTests {
         #expect(!PairwiseVoiceGate.isSameSpeaker(segments: diff, boundarySeconds: 7.5))
     }
 
+    @Test func digestKeepsCollectingHeadersAfterTextLimitAndViceVersa() {
+        let now = Date()
+        func frame(_ index: Int, lines: [String]) -> FrameRecord {
+            FrameRecord(id: String(index), start: now, end: now, display: 1, focused: true, app: nil,
+                        bundleID: nil, windowTitle: "Window \(index)", image: "", text: nil, newLines: lines)
+        }
+        let lines = (0...60).map { "Line \($0)" }
+        let headers = (1...13).map { frame($0, lines: []) }
+        let text = frame(1, lines: ["Line 0"] + lines)
+        let expected = "Windows on screen:\n" + (1...12).map { "- Window \($0)" }.joined(separator: "\n")
+            + "\n\nOn-screen text excerpts:\n" + lines.prefix(60).joined(separator: "\n")
+        for frames in [[text] + headers, headers + [text]] {
+            #expect(MeetingOCRContext.digest(frames: frames, from: now, to: now) == expected)
+        }
+    }
+
     @Test func ocrDigestFiltersTimeRangeSkipsSecretFramesAndRedacts() {
         let t0 = Date(timeIntervalSince1970: 1_000)
         let t1 = Date(timeIntervalSince1970: 1_100)

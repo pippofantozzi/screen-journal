@@ -87,13 +87,13 @@ struct MeetingStore: Sendable {
         return "\(base)-\(UUID().uuidString.prefix(6))"
     }
 
+    private func meetingIDs() -> [String] {
+        let names = try? FileManager.default.contentsOfDirectory(atPath: meetingsDir.path)
+        return (names ?? []).filter { !$0.hasPrefix(".") }
+    }
+
     func listMeetings() -> [MeetingRecord] {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: meetingsDir.path) else { return [] }
-        let records = names
-            .filter { !$0.hasPrefix(".") }
-            .compactMap { loadMeeting(id: $0) }
-        return records.sorted { $0.startedAt > $1.startedAt }
+        meetingIDs().compactMap(loadMeeting).sorted { $0.startedAt > $1.startedAt }
     }
 
     func loadMeeting(id: String) -> MeetingRecord? {
@@ -101,11 +101,15 @@ struct MeetingStore: Sendable {
         return try? MeetingRecord.decode(from: data)
     }
 
-    func saveMeeting(_ record: MeetingRecord) throws {
+    private func saveRecord(_ record: MeetingRecord) throws {
         let dir = meetingDir(record.id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let jsonData = try record.encode(timeZone: timeZone)
         try jsonData.write(to: jsonURL(for: record.id), options: .atomic)
+    }
+
+    func saveMeeting(_ record: MeetingRecord) throws {
+        try saveRecord(record)
         if !record.segments.isEmpty {
             try record.transcriptMarkdown(timeZone: timeZone)
                 .write(to: transcriptURL(for: record.id), atomically: true, encoding: .utf8)
@@ -137,27 +141,53 @@ struct MeetingStore: Sendable {
         }
     }
 
+    private struct Metadata: Decodable {
+        let id: String
+        let title: String
+        let startedAt: Date
+        let durationSeconds: TimeInterval
+        let status: MeetingStatus
+        let audioFilename: String?
+    }
+
+    private func readyMeetings() -> [Metadata] {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return meetingIDs().compactMap { id in
+            guard let data = try? Data(contentsOf: jsonURL(for: id)),
+                  let entry = try? decoder.decode(Metadata.self, from: data),
+                  entry.id == id, entry.status == .ready else { return nil }
+            return entry
+        }
+    }
+
     func meetings(onDay day: String) -> [DayDigest.MeetingLink] {
-        listMeetings()
-            .filter { $0.dayStamp(timeZone: timeZone) == day && $0.status == .ready }
+        readyMeetings()
+            .filter { DayStamp($0.startedAt, in: timeZone).string == day }
+            .sorted { $0.startedAt > $1.startedAt }
             .map { DayDigest.MeetingLink(id: $0.id, title: $0.title, startedAt: $0.startedAt, durationSeconds: $0.durationSeconds) }
     }
 
     /// Removes `audio.m4a` older than `keepDays`, while keeping `notes.md`, `transcript.md`, `meeting.json`, and `people.json` forever.
-    func purgeExpiredAudio(keepDays: Int, now: Date = Date()) {
+    func purgeExpiredAudio(keepDays: Int, now: Date = Date()) async {
         guard keepDays > 0 else { return }
         let cutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
-        for var meeting in listMeetings() {
-            guard meeting.startedAt < cutoff,
-                  let filename = meeting.audioFilename,
-                  meeting.status == .ready
-            else { continue }
-            let url = audioURL(for: meeting.id, filename: filename)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try? FileManager.default.removeItem(at: url)
-            }
-            meeting.audioFilename = nil
-            try? saveMeeting(meeting)
+        for entry in readyMeetings() where entry.startedAt < cutoff && entry.audioFilename != nil {
+            await removeExpiredAudio(id: entry.id, before: cutoff)
         }
+    }
+
+    // Recheck and commit one change at a time alongside edits from the Meetings window.
+    @MainActor
+    private func removeExpiredAudio(id: String, before cutoff: Date) {
+        guard var meeting = loadMeeting(id: id), meeting.id == id,
+              meeting.startedAt < cutoff, meeting.status == .ready,
+              let filename = meeting.audioFilename else { return }
+        let url = audioURL(for: id, filename: filename)
+        if FileManager.default.fileExists(atPath: url.path) {
+            do { try FileManager.default.removeItem(at: url) } catch { return }
+        }
+        meeting.audioFilename = nil
+        try? saveRecord(meeting)
     }
 }

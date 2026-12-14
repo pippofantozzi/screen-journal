@@ -352,8 +352,8 @@ struct MeetingPipeline: Sendable {
         let days = dayStart == dayEnd ? [dayStart] : [dayStart, dayEnd]
         var frames: [FrameRecord] = []
         for day in days {
-            if let rows = try? journalStore.rows(day: day) {
-                frames.append(contentsOf: rows.frames)
+            if let dayFrames = try? journalStore.frames(day: day) {
+                frames.append(contentsOf: dayFrames)
             }
         }
         return MeetingOCRContext.digest(frames: frames, from: start, to: end)

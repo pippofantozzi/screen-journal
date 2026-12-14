@@ -70,12 +70,16 @@ struct JournalStore: Sendable {
         try fm.createSymbolicLink(atPath: link.path, withDestinationPath: binary)
     }
 
+    func frames(day: String) throws -> [FrameRecord] {
+        try JournalCoding.decodeLines(FrameRecord.self, from: read(dayDir(day).appending(path: "frames.jsonl")))
+    }
+
     func rows(day: String) throws -> DayRows {
         let dir = dayDir(day)
         return DayRows(
-            frames: try JournalCoding.decodeLines(FrameRecord.self, from: read(dir.appending(path: "frames.jsonl"))),
+            frames: try frames(day: day),
             events: try JournalCoding.decodeLines(EventRecord.self, from: read(dir.appending(path: "events.jsonl"))),
-            sessions: try JournalCoding.decodeLines(Session.self, from: read(dir.appending(path: "sessions.jsonl")))
+            sessions: try sessions(day: day)
         )
     }
 
@@ -177,7 +181,7 @@ struct JournalStore: Sendable {
     /// Rebuilds sessions.jsonl, summary.md and .digest.json for one day, then index.md and week.md.
     func summarize(day: String) throws {
         let dir = dayDir(day)
-        let frames = try JournalCoding.decodeLines(FrameRecord.self, from: read(dir.appending(path: "frames.jsonl")))
+        let frames = try frames(day: day)
         let events = try JournalCoding.decodeLines(EventRecord.self, from: read(dir.appending(path: "events.jsonl")))
         let sessions = SessionBuilder.sessions(from: frames)
         let meetings = MeetingStore(root: root).meetings(onDay: day)
