@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.16.4</title>
+      <description><![CDATA[Lighter meeting summaries, faster edits and less background work as your meeting history grows.]]></description>
+      <pubDate>Mon, 14 Dec 2026 12:47:45 -0300</pubDate>
+      <sparkle:version>75</sparkle:version>
+      <sparkle:shortVersionString>0.16.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.16.4/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="3nttCbTZtUeBYGgmwjVnj1+n+Gb0m4jpKjxHSARHK19p6BtQ0dkTRhOtY5QsE7Qwp3XW052a6TfSxfNVCELFBw==" length="18915583"/>
+    </item>
+    <item>
       <title>0.16.3</title>
       <description><![CDATA[Screen Journal uses less memory after meetings, does less work in the background and slows speaker processing when your Mac runs hot.]]></description>
       <pubDate>Mon, 14 Dec 2026 12:37:21 -0300</pubDate>
