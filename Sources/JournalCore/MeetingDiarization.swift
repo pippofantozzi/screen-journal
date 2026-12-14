@@ -70,7 +70,15 @@ public enum MeetingDiarization {
         targetSeconds: Double = 600,
         searchBackSeconds: Double = 30
     ) -> [ChunkRange] {
-        guard !samples.isEmpty, sampleRate > 0 else { return [] }
+        chunkRanges(sampleCount: samples.count, sampleRate: sampleRate, targetSeconds: targetSeconds,
+                    searchBackSeconds: searchBackSeconds) { Array(samples[$0]) }
+    }
+
+    public static func chunkRanges(
+        sampleCount: Int, sampleRate: Int, targetSeconds: Double = 600, searchBackSeconds: Double = 30,
+        read: (Range<Int>) throws -> [Float]
+    ) rethrows -> [ChunkRange] {
+        guard sampleCount > 0, sampleRate > 0 else { return [] }
         let targetCount = max(sampleRate, Int(targetSeconds * Double(sampleRate)))
         let searchCount = max(0, Int(searchBackSeconds * Double(sampleRate)))
         let window = max(1, sampleRate / 5) // 200ms energy window
@@ -78,21 +86,22 @@ public enum MeetingDiarization {
 
         var ranges: [ChunkRange] = []
         var start = 0
-        while samples.count - start > targetCount {
+        while sampleCount - start > targetCount {
             let nominalEnd = start + targetCount
             let earliest = max(start + window, nominalEnd - searchCount)
             var bestCut = nominalEnd
             var bestEnergy = Float.infinity
             if earliest + window <= nominalEnd {
-                var cursor = earliest
-                while cursor + window <= nominalEnd {
+                let samples = try read(earliest..<nominalEnd)
+                var cursor = 0
+                while cursor + window <= samples.count {
                     var energy: Float = 0
                     for i in cursor..<(cursor + window) {
                         energy += abs(samples[i])
                     }
                     if energy <= bestEnergy {
                         bestEnergy = energy
-                        bestCut = cursor + window / 2
+                        bestCut = earliest + cursor + window / 2
                     }
                     cursor += step
                 }
@@ -100,8 +109,8 @@ public enum MeetingDiarization {
             ranges.append(ChunkRange(startSample: start, endSample: bestCut, sampleRate: sampleRate))
             start = bestCut
         }
-        if start < samples.count {
-            ranges.append(ChunkRange(startSample: start, endSample: samples.count, sampleRate: sampleRate))
+        if start < sampleCount {
+            ranges.append(ChunkRange(startSample: start, endSample: sampleCount, sampleRate: sampleRate))
         }
         return ranges
     }
@@ -154,26 +163,37 @@ public enum MeetingDiarization {
         let n = embeddings.count
         var clusterMembers: [[Int]] = (0..<n).map { [$0] }
         var active = Array(repeating: true, count: n)
-        var dist = Array(repeating: Array(repeating: Float(0), count: n), count: n)
-        for i in 0..<n {
-            for j in (i + 1)..<n {
-                let d = max(0, 1.0 - VoiceMath.cosineSimilarity(embeddings[i].vector, embeddings[j].vector))
-                dist[i][j] = d
-                dist[j][i] = d
+        var distances = (0..<n).map { i in
+            ((i + 1)..<n).map { j in
+                max(0, 1 - VoiceMath.cosineSimilarity(embeddings[i].vector, embeddings[j].vector))
             }
         }
+        func distance(_ i: Int, _ j: Int) -> Float {
+            distances[min(i, j)][abs(i - j) - 1]
+        }
+        func nearestAfter(_ i: Int) -> Int? {
+            var best: Int?
+            var minimum = Float.infinity
+            for j in (i + 1)..<n where active[j] {
+                let d = distance(i, j)
+                if d < minimum {
+                    best = j
+                    minimum = d
+                }
+            }
+            return best
+        }
+        var nearest = (0..<n).map(nearestAfter)
 
         while true {
             var bestI = -1
             var bestJ = -1
             var bestD = Float.infinity
             for i in 0..<n where active[i] {
-                for j in (i + 1)..<n where active[j] {
-                    if dist[i][j] < bestD {
-                        bestD = dist[i][j]
-                        bestI = i
-                        bestJ = j
-                    }
+                if let j = nearest[i], distance(i, j) < bestD {
+                    bestD = distance(i, j)
+                    bestI = i
+                    bestJ = j
                 }
             }
             guard bestI >= 0, bestD <= distanceThreshold else { break }
@@ -182,13 +202,24 @@ public enum MeetingDiarization {
             let sizeJ = Float(clusterMembers[bestJ].count)
             let combinedSize = sizeI + sizeJ
             for k in 0..<n where active[k] && k != bestI && k != bestJ {
-                let updated = (sizeI * dist[bestI][k] + sizeJ * dist[bestJ][k]) / combinedSize
-                dist[bestI][k] = updated
-                dist[k][bestI] = updated
+                let updated = (sizeI * distance(bestI, k) + sizeJ * distance(bestJ, k)) / combinedSize
+                distances[min(bestI, k)][abs(bestI - k) - 1] = updated
             }
             clusterMembers[bestI].append(contentsOf: clusterMembers[bestJ])
             clusterMembers[bestJ].removeAll()
             active[bestJ] = false
+            distances[bestJ] = []
+            // Only the merged row and rows whose closest pair changed need another search.
+            nearest[bestI] = nearestAfter(bestI)
+            for k in 0..<bestJ where active[k] && k != bestI {
+                guard let j = nearest[k] else { continue }
+                if j == bestI || j == bestJ {
+                    nearest[k] = nearestAfter(k)
+                } else if k < bestI {
+                    let d = distance(k, bestI)
+                    if d < distance(k, j) || (d == distance(k, j) && bestI < j) { nearest[k] = bestI }
+                }
+            }
         }
 
         // Collect active clusters and absorb tiny <10s artifacts into closest major cluster when cos >= 0.42.

@@ -21,6 +21,7 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
+        .testTarget(name: "MeetingAudioTests", dependencies: ["ScreenJournal"]),
         .testTarget(name: "JournalCoreTests", dependencies: ["JournalCore"]),
     ]
 )

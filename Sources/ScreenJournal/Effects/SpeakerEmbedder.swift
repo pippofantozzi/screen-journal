@@ -5,8 +5,7 @@ import JournalCore
 
 /// On-device WeSpeaker-ResNet34-LM CoreML speaker embedder running on Apple Neural Engine / GPU / CPU.
 /// Zero external package dependencies: the 13.3 MB MIT-licensed float16 `.mlmodelc` ships in the app; dev builds download it on first use.
-actor SpeakerEmbedder {
-    static let shared = SpeakerEmbedder()
+final class SpeakerEmbedder {
 
     private static let modelFiles = [
         "coremldata.bin",
@@ -18,7 +17,6 @@ actor SpeakerEmbedder {
     private static let baseRemoteURL = "https://huggingface.co/aufklarer/WeSpeaker-ResNet34-LM-CoreML/resolve/b358f33f9e268a15aaf4aae0d4e747b82a8499e6/wespeaker.mlmodelc/"
     private static let melBuckets = [20, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000]
 
-    private var cachedModel: MLModel?
     private let fbank = KaldiFbank()
 
     /// Standard cache location: `~/Library/Application Support/ScreenJournal/Models/wespeaker.mlmodelc`.
@@ -29,14 +27,10 @@ actor SpeakerEmbedder {
     }
 
     private func loadModel() async throws -> MLModel {
-        if let cachedModel { return cachedModel }
-
         let modelURL = try await ensureModelOnDisk()
         let config = MLModelConfiguration()
         config.computeUnits = .all
-        let model = try MLModel(contentsOf: modelURL, configuration: config)
-        cachedModel = model
-        return model
+        return try MLModel(contentsOf: modelURL, configuration: config)
     }
 
     private func ensureModelOnDisk() async throws -> URL {
@@ -84,24 +78,12 @@ actor SpeakerEmbedder {
 
     /// Computes a 256-dim L2-normalized voice embedding for a normalized `[-1, 1]` 16 kHz mono slice.
     /// Returns `nil` for ultra-short segments (`< 0.45s`) or silence.
-    func embed(normalizedSamples: [Float], startSeconds: Double, endSeconds: Double, sampleRate: Int = 16_000) async throws -> [Float]? {
-        var a = max(0, Int(startSeconds * Double(sampleRate)))
-        var b = min(normalizedSamples.count, Int(endSeconds * Double(sampleRate)))
-        guard b - a >= Int(0.45 * Double(sampleRate)) else { return nil }
-        // Cap at middle 10 seconds to keep ANE inference fast (~17 ms/segment).
-        let maxLen = 10 * sampleRate
-        if b - a > maxLen {
-            let mid = (a + b) / 2
-            a = mid - maxLen / 2
-            b = mid + maxLen / 2
-        }
-
-        let model = try await loadModel()
+    private func embed(_ samples: ArraySlice<Float>, model: MLModel) async throws -> [Float]? {
         // Kaldi fbank expects int16 amplitude scaling ([-32768, 32767]).
-        var scaled = [Float](repeating: 0, count: b - a)
+        var scaled = [Float](repeating: 0, count: samples.count)
         var scale: Float = 32_768.0
-        normalizedSamples.withUnsafeBufferPointer { buf in
-            vDSP_vsmul(buf.baseAddress! + a, 1, &scale, &scaled, 1, vDSP_Length(b - a))
+        samples.withUnsafeBufferPointer { buf in
+            vDSP_vsmul(buf.baseAddress!, 1, &scale, &scaled, 1, vDSP_Length(samples.count))
         }
 
         let flat = fbank.compute(scaled)
@@ -161,24 +143,33 @@ actor SpeakerEmbedder {
     func embedSegments(
         _ segments: [TranscriptSegment],
         chunkIndices: [Int],
-        samples: [Float],
-        sampleRate: Int = 16_000
+        track: MeetingAudio.Track
     ) async -> [MeetingDiarization.TimedEmbedding] {
-        do {
-            _ = try await loadModel()
-        } catch {
-            return []
-        }
-
+        guard !segments.isEmpty, let model = try? await loadModel() else { return [] }
+        let rate = track.sampleRate
+        var window: [Float] = []
+        var offset = 0
         var results: [MeetingDiarization.TimedEmbedding] = []
         results.reserveCapacity(segments.count)
         for (idx, seg) in segments.enumerated() {
-            guard let vec = try? await embed(
-                normalizedSamples: samples,
-                startSeconds: seg.start,
-                endSeconds: seg.end,
-                sampleRate: sampleRate
-            ) else { continue }
+            var first = max(0, Int(seg.start * Double(rate)))
+            var last = min(track.count, Int(seg.end * Double(rate)))
+            guard last - first >= Int(0.45 * Double(rate)) else { continue }
+            if last - first > 10 * rate {
+                first = (first + last) / 2 - 5 * rate
+                last = first + 10 * rate
+            }
+            if first < offset || last > offset + window.count {
+                offset = first
+                window = (try? track.read(first..<min(track.count, first + 60 * rate))) ?? []
+            }
+            switch ProcessInfo.processInfo.thermalState {
+            case .serious: try? await Task.sleep(for: .milliseconds(100))
+            case .critical: try? await Task.sleep(for: .milliseconds(500))
+            default: break
+            }
+            guard last <= offset + window.count,
+                  let vec = try? await embed(window[(first - offset)..<(last - offset)], model: model) else { continue }
             let chunkIdx = idx < chunkIndices.count ? chunkIndices[idx] : 0
             results.append(MeetingDiarization.TimedEmbedding(
                 segmentIndex: idx,

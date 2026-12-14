@@ -18,7 +18,16 @@ image removed), reply.json and screen.jpg. Ideals are graded JSONL lines ({"id",
 --baseline scores the replies already in the cases instead of calling the model.
 The key is read from AI_GATEWAY_API_KEY by name and never printed.
 """
-import argparse, base64, concurrent.futures as futures, glob, json, os, sys, time, urllib.request, urllib.error
+import argparse
+import base64
+import concurrent.futures as futures
+import glob
+import json
+import os
+import sys
+import time
+import urllib.request
+import urllib.error
 
 URL = "https://ai-gateway.vercel.sh/typesafe/v1/systemone"
 CONFIDENCE = {"low": 0, "medium": 1, "high": 2}

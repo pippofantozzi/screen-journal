@@ -45,12 +45,14 @@ final class Recorder {
     func tick(policy: CapturePolicy, isPaused: Bool) async -> TickOutcome {
         let now = Date()
         let frontmost = ActivityReader.frontmost
-        let windows = ActivityReader.windows()
-        let frontWindow = windows.first { $0.bundleID == frontmost?.bundleIdentifier && $0.layer == 0 }
-        let gate = policy.gate(CaptureConditions(
+        var conditions = CaptureConditions(
             isPaused: isPaused, isLocked: lock.isLocked, idleSeconds: ActivityReader.idleSeconds,
-            frontmostBundleID: frontmost?.bundleIdentifier, frontmostWindowTitle: frontWindow?.title
-        ))
+            frontmostBundleID: frontmost?.bundleIdentifier, frontmostWindowTitle: nil
+        )
+        let windows = policy.gate(conditions) == .capture ? ActivityReader.windows() : []
+        let frontWindow = windows.first { $0.bundleID == frontmost?.bundleIdentifier && $0.layer == 0 }
+        conditions.frontmostWindowTitle = frontWindow?.title
+        let gate = policy.gate(conditions)
         logTransition(to: gate, at: now, app: frontmost?.localizedName)
 
         if case .skip(let reason) = gate {
@@ -144,7 +146,8 @@ final class Recorder {
         // The text is filed under the top window, so it's that window's text; a terminal behind a small dialog isn't.
         let own = top.map { WindowPlacement.lines(lines, inside: $0.bounds, on: shot.bounds) } ?? lines
         let ocr = Secrets.redact(own.map(\.text).joined(separator: "\n"))
-        let secretOnScreen = Secrets.redact(lines.map(\.text).joined(separator: "\n")).contains(Secrets.placeholder)
+        let screenText = own.count == lines.count ? ocr : Secrets.redact(lines.map(\.text).joined(separator: "\n"))
+        let secretOnScreen = screenText.contains(Secrets.placeholder)
         let title = ChatHeader.title(top?.title, lines: lines)
         let place = await Task.detached { pid.flatMap(WindowContext.place(of:)) }.value
         let day = store.day(of: now)

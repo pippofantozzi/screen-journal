@@ -35,10 +35,11 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
 
     let meetingStore: MeetingStore
     let journalStore: JournalStore
-    private let recorder = MeetingAudioRecorder()
+    private var recorder: MeetingAudioRecorder?
+    private var transitioning = false
     private let lockWatcher = LockWatcher()
     private var detector = MeetingDetector()
-    private var processingMeetingIDs: Set<String> = []
+    private var processingMeetingIDs: [String] = []
     private var detectTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var previewStopTask: Task<Void, Never>?
@@ -73,13 +74,12 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         if promptPanel == nil {
             promptPanel = MeetingPromptPillPanel(controller: self)
         }
-        reload()
         resumeUnfinishedMeetings()
 
         guard detectTask == nil else { return }
         detectTask = Task { [weak self] in
             while !Task.isCancelled, let self {
-                self.tickDetector()
+                await self.tickDetector()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -95,7 +95,8 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
 
     // MARK: Detector & Prompt Actions
 
-    private func tickDetector() {
+    private func tickDetector() async {
+        guard !transitioning else { return }
         let autoDetect = Preferences.meetingsAutoDetectEnabled
         if !autoDetect && !isRecording {
             if activePrompt != nil {
@@ -105,14 +106,20 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             return
         }
 
-        let probe = AudioProcessMonitor.probe(
-            excludedBundleIDs: Set(Preferences.currentExcludedApps),
-            mutedBundleIDs: Set(Preferences.currentMutedMeetingApps),
-            isLocked: lockWatcher.isLocked,
-            isDictating: isDictatingProvider(),
-            micLevel: micLevel,
-            systemLevel: systemLevel
-        )
+        let snapshot = detector
+        let locked = lockWatcher.isLocked
+        let dictating = isDictatingProvider()
+        let mic = micLevel, system = systemLevel
+        let probe = await Task.detached(priority: .background) {
+            AudioProcessMonitor.probe(
+                scope: snapshot.probeScope,
+                excludedBundleIDs: Set(Preferences.currentExcludedApps),
+                mutedBundleIDs: Set(Preferences.currentMutedMeetingApps),
+                isLocked: locked, isDictating: dictating, micLevel: mic, systemLevel: system
+            )
+        }.value
+        guard !Task.isCancelled, !transitioning, snapshot == detector,
+              locked == lockWatcher.isLocked, dictating == isDictatingProvider() else { return }
 
         switch detector.tick(probe) {
         case .none:
@@ -198,7 +205,10 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         bundleID: String?,
         windowTitle: String?
     ) async {
-        guard !isRecording else { return }
+        guard !isRecording, !transitioning else { return }
+        transitioning = true
+        defer { transitioning = false }
+        let recorder = MeetingAudioRecorder()
         lastError = nil
 
         if !Microphone.isAllowed {
@@ -221,7 +231,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             excludedBundleIDs: Set(Preferences.currentExcludedApps)
         ) { [weak self] levels in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.isRecording, self.activeMeetingID == folderID else { return }
                 self.micLevel = levels.mic
                 self.systemLevel = levels.system
                 self.recordingElapsed = levels.elapsedSeconds
@@ -243,6 +253,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
                 status: .recording
             )
             try? meetingStore.saveMeeting(record)
+            self.recorder = recorder
             isRecording = true
             isPaused = false
             activeMeetingID = folderID
@@ -260,16 +271,27 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     func togglePauseRecording() {
         guard isRecording else { return }
         if isPaused {
-            recorder.resume()
+            recorder?.resume()
             isPaused = false
         } else {
-            recorder.pause()
+            recorder?.pause()
             isPaused = true
         }
     }
 
     func stopRecordingAndProcess() async {
-        guard isRecording, let meetingID = activeMeetingID else { return }
+        await finishRecording(discard: false)
+    }
+
+    func cancelRecording() async {
+        await finishRecording(discard: true)
+    }
+
+    private func finishRecording(discard: Bool) async {
+        guard isRecording, let meetingID = activeMeetingID, let recorder else { return }
+        transitioning = true
+        defer { transitioning = false }
+        self.recorder = nil
         isRecording = false
         isPaused = false
         showStillGoingPrompt = false
@@ -279,6 +301,13 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         detector.userStoppedRecording(at: Date())
         updatePillVisibility()
 
+        if discard {
+            await recorder.cancel()
+            activeMeetingID = nil
+            try? meetingStore.deleteMeeting(id: meetingID)
+            reload()
+            return
+        }
         let stopResult = await recorder.stop()
         activeMeetingID = nil
 
@@ -289,31 +318,14 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             record.durationSeconds = info.durationSeconds
             record.status = .pendingTranscription
             try? meetingStore.saveMeeting(record)
-            reload()
+            updateMeeting(record)
             queueProcessing(meetingID: meetingID)
         case .failure(let error):
             record.status = .failed(stage: "record", message: error.message)
             try? meetingStore.saveMeeting(record)
             lastError = error.message
-            reload()
+            updateMeeting(record)
         }
-    }
-
-    func cancelRecording() async {
-        guard isRecording, let meetingID = activeMeetingID else { return }
-        isRecording = false
-        isPaused = false
-        showStillGoingPrompt = false
-        activeMeetingID = nil
-        recordingAppName = nil
-        micLevel = 0
-        systemLevel = 0
-        detector.userStoppedRecording(at: Date())
-        updatePillVisibility()
-
-        await recorder.cancel()
-        try? meetingStore.deleteMeeting(id: meetingID)
-        reload()
     }
 
     /// Called synchronously on `applicationWillTerminate` so active audio is finalized cleanly on disk.
@@ -321,7 +333,8 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         detectTask?.cancel()
         detectTask = nil
         stopPlayback()
-        guard isRecording, let meetingID = activeMeetingID else { return }
+        guard isRecording, let meetingID = activeMeetingID, let recorder else { return }
+        self.recorder = nil
         isRecording = false
         activeMeetingID = nil
         if let saved = recorder.stopSync(), var record = meetingStore.loadMeeting(id: meetingID) {
@@ -342,34 +355,41 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
 
     func queueProcessing(meetingID: String) {
         guard !processingMeetingIDs.contains(meetingID) else { return }
+        processingMeetingIDs.append(meetingID)
+        guard processingMeetingIDs.count == 1 else { return }
+        Task(priority: .background) {
+            while let id = processingMeetingIDs.first {
+                await processMeeting(id)
+                processingMeetingIDs.removeFirst()
+            }
+        }
+    }
+
+    private func processMeeting(_ id: String) async {
         guard let gateway = SpeechGateway.configured() else {
-            if var record = meetingStore.loadMeeting(id: meetingID) {
+            if var record = meetingStore.loadMeeting(id: id) {
                 record.status = .failed(stage: "auth", message: Preferences.currentLanguage("Connect AI in Settings → General."))
                 try? meetingStore.saveMeeting(record)
-                reload()
+                updateMeeting(record)
             }
             return
         }
-        processingMeetingIDs.insert(meetingID)
-        let words = Preferences.currentMeetingsWords
         let pipeline = MeetingPipeline(meetingStore: meetingStore, journalStore: journalStore, gateway: gateway)
-        let notifyReload: @Sendable () -> Void = { [weak self] in
-            Task { @MainActor in self?.reload() }
+        _ = await pipeline.process(meetingID: id, dictationWords: Preferences.currentMeetingsWords) { [weak self] record in
+            Task { @MainActor in self?.updateMeeting(record) }
         }
-        Task.detached(priority: .utility) { [weak self] in
-            _ = await pipeline.process(meetingID: meetingID, dictationWords: words) { _ in
-                notifyReload()
-            }
-            await MainActor.run { [weak self] in
-                self?.processingMeetingIDs.remove(meetingID)
-                self?.reload()
-            }
+        people = meetingStore.loadPeople()
+    }
+
+    private func updateMeeting(_ record: MeetingRecord) {
+        if let index = meetings.firstIndex(where: { $0.id == record.id }) {
+            meetings[index] = record
         }
     }
 
     /// Re-transcribes and re-analyzes a meeting with an explicit language override.
     func retranscribe(meetingID: String, language: DictationLanguage) {
-        guard var record = meetingStore.loadMeeting(id: meetingID), record.audioFilename != nil else { return }
+        guard !processingMeetingIDs.contains(meetingID), var record = meetingStore.loadMeeting(id: meetingID), record.audioFilename != nil else { return }
         record.language = language
         forgetVoices(heardIn: record)
         meetingStore.clearChunks(meetingID: meetingID)

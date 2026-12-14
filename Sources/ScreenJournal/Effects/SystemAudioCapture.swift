@@ -112,7 +112,12 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unc
         Self.log.error("system audio stopped with error: \(error.localizedDescription, privacy: .public)")
         let endedByUser = (error as NSError).domain == SCStreamErrorDomain
             && (error as NSError).code == SCStreamError.Code.userStopped.rawValue
-        guard !endedByUser else { return }
+        let current = lock.withLock {
+            guard self.stream === stream, !isStopped else { return false }
+            self.stream = nil
+            return true
+        }
+        guard current, !endedByUser else { return }
         Task { await self.reopenAfterFailure() }
     }
 

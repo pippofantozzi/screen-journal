@@ -8,6 +8,7 @@ enum TextRecognizer {
     static func lines(in image: CGImage) async -> [TextLine] {
         await Task.detached(priority: .utility) {
             let request = VNRecognizeTextRequest()
+            request.preferBackgroundProcessing = true
             request.recognitionLevel = .accurate
             // Correction costs ~4× the CPU for little accuracy, and "fixes" code, paths and names.
             request.usesLanguageCorrection = false

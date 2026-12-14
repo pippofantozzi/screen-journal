@@ -18,6 +18,24 @@ struct MeetingDiarizationTests {
         #expect(ranges[1].endSample == samples.count)
     }
 
+    @Test func longRecordingReadsOnlyPauseWindowsAndKeepsContiguousOffsets() {
+        let rate = 100
+        let count = 3 * 3600 * rate
+        var reads: [Range<Int>] = []
+        let chunks = MeetingDiarization.chunkRanges(sampleCount: count, sampleRate: rate) { range in
+            reads.append(range)
+            return Array(repeating: 0, count: range.count)
+        }
+        #expect(reads.count == chunks.count - 1)
+        #expect(reads.allSatisfy { $0.count == 30 * rate })
+        #expect(chunks.first?.startSample == 0)
+        #expect(chunks.last?.endSample == count)
+        for (previous, next) in zip(chunks, chunks.dropFirst()) {
+            #expect(previous.endSample == next.startSample)
+            #expect(previous.durationSeconds == 599.9)
+        }
+    }
+
     @Test func trimHallucinationsDropsPastEndClampsAndBreaksLoops() {
         let segments = [
             TranscriptSegment(start: 1.0, end: 4.0, speakerID: "s0", text: "Bom dia pessoal."),

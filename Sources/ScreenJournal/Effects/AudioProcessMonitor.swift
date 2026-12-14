@@ -7,6 +7,7 @@ import JournalCore
 /// Reads active Core Audio processes (mic input & audio output) and visible windows without requesting mic access.
 enum AudioProcessMonitor {
     static func probe(
+        scope: MeetingDetector.ProbeScope,
         ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
         excludedBundleIDs: Set<String>,
         mutedBundleIDs: Set<String>,
@@ -15,9 +16,17 @@ enum AudioProcessMonitor {
         micLevel: Float = 0,
         systemLevel: Float = 0
     ) -> MeetingProbe {
-        let activeApps = activeAudioApps()
-        let browsersUsingTheMic = Set(activeApps.filter { $0.isInputRunning && MeetingDetector.browserBundles.contains($0.bundleID) }.map(\.pid))
-        let windows = visibleWindows(resolvingPlaceFor: browsersUsingTheMic)
+        let activeApps = scope == .levels || isLocked ? [] : activeAudioApps()
+        var windows: [VisibleWindowInfo] = []
+        if scope == .candidates && !isDictating {
+            let inputs = activeApps.filter {
+                $0.isInputRunning && $0.pid != ownPID && !excludedBundleIDs.contains($0.bundleID) && !mutedBundleIDs.contains($0.bundleID)
+            }
+            if !inputs.isEmpty {
+                let browsers = inputs.filter { MeetingDetector.browserBundles.contains($0.bundleID) }
+                windows = visibleWindows(resolvingPlaceFor: Set(browsers.map(\.pid)))
+            }
+        }
         return MeetingProbe(
             now: Date(),
             activeAudioApps: activeApps,
@@ -50,10 +59,13 @@ enum AudioProcessMonitor {
             return []
         }
 
+        let inputs = Set(objects.filter { readUInt32($0, selector: kAudioProcessPropertyIsRunningInput) != 0 })
+        guard !inputs.isEmpty else { return [] }
+
         // Merge helper processes (e.g. Chrome Renderer / Audio Service) under their owning top-level bundleID.
         var mergedByBundle: [String: AudioAppActivity] = [:]
         for obj in objects {
-            let inputRunning = readUInt32(obj, selector: kAudioProcessPropertyIsRunningInput) != 0
+            let inputRunning = inputs.contains(obj)
             let outputRunning = readUInt32(obj, selector: kAudioProcessPropertyIsRunningOutput) != 0
             guard inputRunning || outputRunning else { continue }
 
@@ -102,7 +114,7 @@ enum AudioProcessMonitor {
                     place = cached
                 } else {
                     let fetched = WindowContext.place(of: pid)
-                    placeCache[pid] = fetched
+                    placeCache[pid] = .some(fetched)
                     place = fetched
                 }
             }

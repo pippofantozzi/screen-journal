@@ -6,19 +6,6 @@ struct MeetingPipeline: Sendable {
     let meetingStore: MeetingStore
     let journalStore: JournalStore
     let gateway: SpeechGateway
-    let embedder: SpeakerEmbedder
-
-    init(
-        meetingStore: MeetingStore,
-        journalStore: JournalStore,
-        gateway: SpeechGateway,
-        embedder: SpeakerEmbedder = .shared
-    ) {
-        self.meetingStore = meetingStore
-        self.journalStore = journalStore
-        self.gateway = gateway
-        self.embedder = embedder
-    }
 
     /// Processes a meeting's `audio.m4a` (or external audio path) through all stages and persists `meeting.json`, `transcript.md`, and `notes.md`.
     func process(
@@ -58,57 +45,30 @@ struct MeetingPipeline: Sendable {
             windowTitle: record.windowTitle
         )
 
-        // Stage 1: Decode audio & transcribe in parallel 10-minute chunks, each checkpointed as it lands.
-        let decoded: MeetingAudioCodec.DecodedAudio
+        let audio: MeetingAudio
         do {
-            decoded = try await MeetingAudioCodec.readAudio(at: audioURL)
+            audio = try await MeetingAudio.open(audioURL)
         } catch {
-            return fail(stage: "decode", message: error.localizedDescription)
+            return fail(stage: "decode", message: (error as? LabelError)?.message ?? error.localizedDescription)
         }
-        record.durationSeconds = decoded.durationSeconds
-        let useDualTrack = decoded.isStereo && record.isStereoDualTrack && !forceMono
-        let remoteTrack = useDualTrack ? decoded.right : decoded.channel(.monoMix)
-        let micTrack = useDualTrack ? decoded.left : []
-
-        var remoteSegments: [TranscriptSegment] = []
-        var remoteChunkIndices: [Int] = []
-        var micSegments: [TranscriptSegment] = []
-
+        record.durationSeconds = Double(audio.sampleCount) / Double(MeetingAudio.rate)
+        let useDualTrack = audio.isStereo && record.isStereoDualTrack && !forceMono
+        let remoteTrack = audio.track(useDualTrack ? .right : .monoMix)
         record.status = .transcribing
         persist(record)
 
-        if !MeetingAudioCodec.isSilent(remoteTrack) {
-            switch await transcribeTrackInParallel(
-                meetingID: meetingID,
-                track: .remote,
-                samples: remoteTrack,
-                sampleRate: decoded.sampleRate,
-                words: biasWords,
-                language: record.language,
-                diarize: true
-            ) {
-            case .success(let result):
-                remoteSegments = result.segments
-                remoteChunkIndices = result.chunkIndices
-            case .failure(let error):
-                return fail(stage: "transcribe", message: error.message)
-            }
+        let remote: ChunkedTranscript
+        var micSegments: [TranscriptSegment] = []
+        do {
+            remote = try await transcribe(remoteTrack, as: .remote, meetingID: meetingID, words: biasWords, language: record.language)
+        } catch {
+            return fail(stage: "transcribe", message: (error as? LabelError)?.message ?? error.localizedDescription)
         }
-
-        if useDualTrack && !MeetingAudioCodec.isSilent(micTrack) {
-            switch await transcribeTrackInParallel(
-                meetingID: meetingID,
-                track: .mic,
-                samples: micTrack,
-                sampleRate: decoded.sampleRate,
-                words: biasWords,
-                language: record.language,
-                diarize: false
-            ) {
-            case .success(let result):
-                micSegments = result.segments
-            case .failure(let error):
-                return fail(stage: "transcribe_mic", message: error.message)
+        if useDualTrack {
+            do {
+                micSegments = try await transcribe(audio.track(.left), as: .mic, meetingID: meetingID, words: biasWords, language: record.language).segments
+            } catch {
+                return fail(stage: "transcribe_mic", message: (error as? LabelError)?.message ?? error.localizedDescription)
             }
         }
 
@@ -116,13 +76,10 @@ struct MeetingPipeline: Sendable {
         record.status = .matchingSpeakers
         persist(record)
 
-        let embeddings = await embedder.embedSegments(
-            remoteSegments,
-            chunkIndices: remoteChunkIndices,
-            samples: remoteTrack,
-            sampleRate: decoded.sampleRate
+        let embeddings = await SpeakerEmbedder().embedSegments(
+            remote.segments, chunkIndices: remote.chunkIndices, track: remoteTrack
         )
-        let clustered = MeetingDiarization.cluster(segments: remoteSegments, embeddings: embeddings)
+        let clustered = MeetingDiarization.cluster(segments: remote.segments, embeddings: embeddings)
         let mergedSegments = useDualTrack
             ? MeetingDiarization.mergeDualTracks(micSegments: micSegments, remoteSegments: clustered.segments)
             : clustered.segments
@@ -194,8 +151,7 @@ struct MeetingPipeline: Sendable {
                             segments: clustered.segments,
                             embeddings: embeddings,
                             centroid: centroid,
-                            remoteSamples: remoteTrack,
-                            sampleRate: decoded.sampleRate,
+                            remoteTrack: remoteTrack,
                             language: record.language
                         )
                         if verified {
@@ -303,80 +259,34 @@ struct MeetingPipeline: Sendable {
         let chunkIndices: [Int]
     }
 
-    private func transcribeTrackInParallel(
-        meetingID: String,
-        track: TranscriptChunkKey.Track,
-        samples: [Float],
-        sampleRate: Int,
-        words: [String],
-        language: DictationLanguage,
-        diarize: Bool
-    ) async -> Result<ChunkedTranscript, LabelError> {
-        let chunks = MeetingDiarization.chunkRanges(samples: samples, sampleRate: sampleRate, targetSeconds: 600, searchBackSeconds: 30)
-        guard !chunks.isEmpty else { return .success(ChunkedTranscript(segments: [], chunkIndices: [])) }
-
-        let maxConcurrent = 3
-        var resultsByChunk: [Int: [TranscriptSegment]] = [:]
-        var firstFailure: LabelError?
-
-        return await withTaskGroup(of: (Int, Result<[TranscriptSegment], LabelError>).self) { group in
-            var nextIndex = 0
-            func enqueue() {
-                guard nextIndex < chunks.count else { return }
-                let idx = nextIndex
-                nextIndex += 1
-                let range = chunks[idx]
-                let slice = samples[range.startSample..<range.endSample]
-                let key = TranscriptChunkKey(track: track, startSample: range.startSample, endSample: range.endSample, language: language)
-                group.addTask {
-                    if let checkpoint = meetingStore.loadChunk(key, meetingID: meetingID) {
-                        return (idx, .success(checkpoint))
-                    }
-                    do {
-                        let m4a = try await MeetingAudioCodec.encodeM4A(samples: slice, sampleRate: sampleRate, bitRate: 32_000)
-                        let result = await gateway.transcribeDiarized(
-                            m4a,
-                            mediaType: "audio/mp4",
-                            words: words,
-                            language: language,
-                            diarize: diarize,
-                            chunkOffset: range.startSeconds,
-                            chunkDuration: range.durationSeconds
-                        )
-                        if case .success(let segments) = result {
-                            meetingStore.saveChunk(segments, key: key, meetingID: meetingID)
-                        }
-                        return (idx, result)
-                    } catch {
-                        return (idx, .failure(LabelError(message: error.localizedDescription)))
-                    }
-                }
+    private func transcribe(
+        _ audio: MeetingAudio.Track, as track: TranscriptChunkKey.Track, meetingID: String,
+        words: [String], language: DictationLanguage
+    ) async throws -> ChunkedTranscript {
+        let chunks = try MeetingDiarization.chunkRanges(sampleCount: audio.count, sampleRate: audio.sampleRate, read: audio.read)
+        var segments: [TranscriptSegment] = []
+        var indices: [Int] = []
+        for (index, range) in chunks.enumerated() {
+            let key = TranscriptChunkKey(track: track, startSample: range.startSample, endSample: range.endSample, language: language)
+            let result: [TranscriptSegment]
+            if let saved = meetingStore.loadChunk(key, meetingID: meetingID) {
+                result = saved
+            } else {
+                guard let data = try audio.encodedChunk(range.startSample..<range.endSample) else { continue }
+                result = try await gateway.transcribeDiarized(
+                    data, words: words, language: language, diarize: track == .remote,
+                    chunkOffset: range.startSeconds, chunkDuration: range.durationSeconds
+                ).get()
+                meetingStore.saveChunk(result, key: key, meetingID: meetingID)
             }
-
-            for _ in 0..<min(maxConcurrent, chunks.count) { enqueue() }
-            for await (idx, outcome) in group {
-                switch outcome {
-                case .success(let segs):
-                    // Namespace local speaker IDs per chunk so clustering unifies them cleanly.
-                    resultsByChunk[idx] = segs.map { seg in
-                        TranscriptSegment(start: seg.start, end: seg.end, speakerID: "c\(idx)_\(seg.speakerID)", text: seg.text)
-                    }
-                case .failure(let error):
-                    firstFailure = firstFailure ?? error
-                }
-                if firstFailure == nil { enqueue() }
+            for segment in result {
+                var labeled = segment
+                labeled.speakerID = "c\(index)_\(segment.speakerID)"
+                segments.append(labeled)
+                indices.append(index)
             }
-            if let firstFailure { return .failure(firstFailure) }
-
-            var mergedSegments: [TranscriptSegment] = []
-            var mergedChunkIndices: [Int] = []
-            for idx in 0..<chunks.count {
-                let segs = resultsByChunk[idx] ?? []
-                mergedSegments.append(contentsOf: segs)
-                mergedChunkIndices.append(contentsOf: Array(repeating: idx, count: segs.count))
-            }
-            return .success(ChunkedTranscript(segments: mergedSegments, chunkIndices: mergedChunkIndices))
         }
+        return ChunkedTranscript(segments: segments, chunkIndices: indices)
     }
 
     /// Gray-Zone Pairwise Voxtral Gate: verifies borderline (`0.52 <= cos < 0.80`) matches using up to 2 voice clips.
@@ -386,19 +296,14 @@ struct MeetingPipeline: Sendable {
         segments: [TranscriptSegment],
         embeddings: [MeetingDiarization.TimedEmbedding],
         centroid: [Float]?,
-        remoteSamples: [Float],
-        sampleRate: Int,
+        remoteTrack: MeetingAudio.Track,
         language: DictationLanguage
     ) async -> Bool {
-        guard let clipFilename = person.clipFilename,
-              let centroid,
-              let refDecoded = try? await MeetingAudioCodec.readAudio(at: meetingStore.clipURL(filename: clipFilename), targetSampleRate: sampleRate)
-        else { return false }
-
-        let refSamples = refDecoded.channel(.monoMix)
-        let refEnd = min(refSamples.count, 7 * sampleRate)
-        guard refEnd > sampleRate else { return false }
-        let refSlice = refSamples[0..<refEnd]
+        let sampleRate = remoteTrack.sampleRate
+        guard let clipFilename = person.clipFilename, let centroid,
+              let reference = try? await MeetingAudio.open(meetingStore.clipURL(filename: clipFilename)),
+              let refSlice = try? reference.track(.monoMix).read(seconds: 0...7),
+              refSlice.count > sampleRate else { return false }
 
         let probes = MeetingDiarization.selectBestClips(
             for: speakerID,
@@ -412,12 +317,10 @@ struct MeetingPipeline: Sendable {
 
         // Require all available probes (up to 2) to agree — rejects borderline strangers cleanly.
         for probe in probes {
-            let a = max(0, Int(probe.start * Double(sampleRate)))
-            let b = min(remoteSamples.count, Int(probe.end * Double(sampleRate)))
-            guard b - a > sampleRate else { return false }
-            guard let built = try? await MeetingAudioCodec.buildPairwiseProbeM4A(
-                clipA: refSlice,
-                clipB: remoteSamples[a..<b],
+            guard let clip = try? remoteTrack.read(seconds: probe.start...probe.end), clip.count > sampleRate,
+                  let built = try? MeetingAudioCodec.buildPairwiseProbeM4A(
+                clipA: refSlice[...],
+                clipB: clip[...],
                 silenceSeconds: 1.5,
                 sampleRate: sampleRate
             ) else { return false }
@@ -429,7 +332,7 @@ struct MeetingPipeline: Sendable {
                 language: language,
                 diarize: true,
                 chunkOffset: 0,
-                chunkDuration: Double(refSlice.count + (b - a)) / Double(sampleRate) + 1.5,
+                chunkDuration: Double(refSlice.count + clip.count) / Double(sampleRate) + 1.5,
                 timeout: 60
             ) {
             case .success(let segs):

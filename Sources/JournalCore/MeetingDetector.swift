@@ -105,7 +105,7 @@ public enum MeetingDetectorAction: Equatable, Sendable {
 
 /// Pure meeting-detection and active-recording lifecycle state machine.
 /// Never auto-starts recording — only asks the user with `.showPrompt`.
-public struct MeetingDetector: Sendable {
+public struct MeetingDetector: Equatable, Sendable {
     public static let knownCallBundles: Set<String> = [
         "us.zoom.xos",
         "com.microsoft.teams",
@@ -252,8 +252,19 @@ public struct MeetingDetector: Sendable {
         }
     }
 
+    public enum ProbeScope: Sendable {
+        case levels, microphone, candidates
+    }
+
+    public var probeScope: ProbeScope {
+        switch phase {
+        case .recording(let manual, _, _, _, _, _): return manual ? .levels : .microphone
+        case .dismissed: return .microphone
+        default: return .candidates
+        }
+    }
+
     public mutating func tick(_ probe: MeetingProbe) -> MeetingDetectorAction {
-        let candidateInfo = detectCandidate(from: probe)
 
         switch phase {
         case .recording(let manual, let startedAt, let activeBundleID, var disconnectedSince, var silentSince, var stillGoingAsked):
@@ -314,8 +325,7 @@ public struct MeetingDetector: Sendable {
             return .none
 
         case .dismissed(let dismissedBundleID, let lastSeenActiveAt):
-            let stillActive = candidateInfo?.candidate.bundleID == dismissedBundleID
-                || probe.activeAudioApps.contains { $0.pid != probe.ownPID && $0.bundleID == dismissedBundleID && $0.isInputRunning }
+            let stillActive = probe.activeAudioApps.contains { $0.pid != probe.ownPID && $0.bundleID == dismissedBundleID && $0.isInputRunning }
             if stillActive {
                 phase = .dismissed(bundleID: dismissedBundleID, lastSeenActiveAt: probe.now)
                 return .none
@@ -330,7 +340,7 @@ public struct MeetingDetector: Sendable {
                 phase = .idle
                 return .dismissPrompt
             }
-            guard let info = candidateInfo, info.candidate.bundleID == candidate.bundleID else {
+            guard let info = detectCandidate(from: probe), info.candidate.bundleID == candidate.bundleID else {
                 phase = .idle
                 return .dismissPrompt
             }
@@ -345,7 +355,7 @@ public struct MeetingDetector: Sendable {
                 phase = .idle
                 return .none
             }
-            guard let info = candidateInfo else {
+            guard let info = detectCandidate(from: probe) else {
                 phase = .idle
                 return .none
             }
@@ -361,7 +371,7 @@ public struct MeetingDetector: Sendable {
 
         case .idle:
             if probe.isLocked || probe.isDictating { return .none }
-            guard let info = candidateInfo else { return .none }
+            guard let info = detectCandidate(from: probe) else { return .none }
             phase = .sustaining(candidate: info.candidate, since: probe.now, requiredSustain: info.requiredSustain)
             return .none
         }

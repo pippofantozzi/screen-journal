@@ -35,7 +35,6 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
     private var writtenFrames: Int64 = 0
     private var paused = false
     private var isStopping = false
-    private var hasSystemAudio = false
     private var lastMicLevel: Float = 0
     private var lastSystemLevel: Float = 0
     private var onLevels: @Sendable (Levels) -> Void = { _ in }
@@ -157,7 +156,6 @@ final class MeetingAudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBuffer
         case .success: sysOK = true
         case .failure: sysOK = false
         }
-        lock.withLock { self.hasSystemAudio = sysOK }
 
         session.startRunning()
         self.captureSession = session

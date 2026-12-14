@@ -5,6 +5,21 @@ import Testing
 struct MeetingDetectorTests {
     private let t0 = Date(timeIntervalSince1970: 10_000)
 
+    @Test func onlyLooksUpWindowsWhileIdentifyingACall() {
+        var detector = MeetingDetector()
+        #expect(detector.probeScope == .candidates)
+        detector.userStartedRecording(manual: true, at: t0)
+        #expect(detector.probeScope == .levels)
+        detector.userStoppedRecording(at: t0)
+        #expect(detector.probeScope == .candidates)
+        detector.userStartedRecording(manual: false, bundleID: "us.zoom.xos", at: t0)
+        #expect(detector.probeScope == .microphone)
+        detector.userStoppedRecording(at: t0)
+        #expect(detector.probeScope == .microphone)
+        _ = detector.tick(MeetingProbe(now: t0.addingTimeInterval(31), activeAudioApps: []))
+        #expect(detector.probeScope == .candidates)
+    }
+
     @Test func promptsAfterSustainedKnownCallAppAndNeverAutoRecords() {
         var detector = MeetingDetector(sustainSeconds: 8, promptTimeoutSeconds: 20)
         let zoom = AudioAppActivity(pid: 42, bundleID: "us.zoom.xos", name: "zoom.us", isInputRunning: true, isOutputRunning: true)
