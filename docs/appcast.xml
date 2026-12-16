@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.16.5</title>
+      <description><![CDATA[Dictation and meeting notes use DeepSeek V4.1 Flash 1214 on the cheapest zero-retention host with full weights.]]></description>
+      <pubDate>Wed, 16 Dec 2026 09:24:57 -0300</pubDate>
+      <sparkle:version>77</sparkle:version>
+      <sparkle:shortVersionString>0.16.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.16.5/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="exnHY/k7uSXvQO8MJOpLwKcXCAWkZ4eeLmOaPIIQmtP8tfzDYzRU7GyM8QhE6whI7agJIFOQyZUucogjiFdDCg==" length="18916973"/>
+    </item>
+    <item>
       <title>0.16.4</title>
       <description><![CDATA[Lighter meeting summaries, faster edits and less background work as your meeting history grows.]]></description>
       <pubDate>Mon, 14 Dec 2026 12:47:45 -0300</pubDate>
