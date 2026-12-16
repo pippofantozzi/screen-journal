@@ -225,14 +225,15 @@ struct RewriteTests {
         #expect(try messages(.write)[0]["content"] == Rewrite.writeInstructions)
     }
 
-    @Test func theRequestRoutesFastWithoutReasoningAndKeepsNothing() throws {
+    @Test func theRequestRoutesCheapestFullWeightsWithoutReasoningAndKeepsNothing() throws {
         let body = try json(Rewrite.request(model: "m", intent: .write, transcript: "x", words: [], zeroRetention: true))
         #expect(body["model"] as? String == "m")
         #expect(body["temperature"] as? Double == 0)
         #expect((body["reasoning"] as? [String: Bool])?["enabled"] == false)
         let gateway = try #require((body["providerOptions"] as? [String: Any])?["gateway"] as? [String: Any])
         #expect(gateway["zeroDataRetention"] as? Bool == true)
-        #expect(gateway["sort"] as? String == "tps")
+        #expect(gateway["sort"] as? String == "cost")
+        #expect(gateway["has"] as? [String] == ["!quantization:fp4", "!quantization:fp6", "!quantization:fp8", "!quantization:int4", "!quantization:int8"])
     }
 
     @Test func theReplyIsTheMessageWithoutFencesOrTags() {

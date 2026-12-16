@@ -190,10 +190,8 @@ public enum MeetingOCRContext {
     }
 }
 
-/// DeepSeek structured meeting breakdown codec (`deepseek/deepseek-v4.1-flash-1017`).
+/// Structured meeting breakdown codec for the write model.
 public enum MeetingAnalysisCodec {
-    public static let defaultModel = "deepseek/deepseek-v4.1-flash-1017"
-
     public static let systemInstructions = """
         You turn a diarized meeting transcript into clear, accurate, trustworthy meeting notes.
         Write all text (title, TL;DR, decisions, action items, topics, open questions) in the SAME language the meeting was spoken in (Brazilian Portuguese if Portuguese, English if English).
@@ -273,7 +271,7 @@ public enum MeetingAnalysisCodec {
     }
 
     public static func request(
-        model: String = defaultModel,
+        model: String,
         record: MeetingRecord,
         knownPeople: [Person],
         ocrContext: String?,
@@ -325,7 +323,7 @@ public enum MeetingAnalysisCodec {
                 .init(role: "system", content: systemInstructions),
                 .init(role: "user", content: sections.joined(separator: "\n\n")),
             ],
-            providerOptions: .init(gateway: Routing(zeroRetention: zeroRetention, sort: "tps"))
+            providerOptions: .init(gateway: Routing(zeroRetention: zeroRetention, cheapestFullWeights: true))
         ))
     }
 

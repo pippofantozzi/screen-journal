@@ -7,8 +7,8 @@ struct SpeechGateway: Sendable {
     static let chatURL = URL(string: "https://ai-gateway.vercel.sh/v1/chat/completions")!
     /// About 1.4 s for a short clip, steadily; told the language, or left to detect it.
     static let transcriptionModel = "mistral/voxtral-small-transcribe-3"
-    /// Small and fast; routed to the provider with the most tokens per second.
-    static let writeModel = "deepseek/deepseek-v4.1-flash-1017"
+    /// Small and fast; routed to the cheapest host serving full weights.
+    static let writeModel = "deepseek/deepseek-v4.1-flash-1214"
     static let zeroRetention = true
 
     private let key: String
@@ -82,7 +82,7 @@ struct SpeechGateway: Sendable {
             .flatMap { MeetingTranscription.segments(from: $0, chunkOffset: chunkOffset, chunkDuration: chunkDuration) }
     }
 
-    /// Structured meeting breakdown (title, TL;DR, decisions, action items, topics, speaker guesses) via DeepSeek.
+    /// Structured meeting breakdown (title, TL;DR, decisions, action items, topics, speaker guesses) via the write model.
     func analyzeMeeting(
         record: MeetingRecord,
         knownPeople: [Person],

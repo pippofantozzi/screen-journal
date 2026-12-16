@@ -179,15 +179,20 @@ public enum RecordingPieces {
 }
 
 /// Where the gateway may send a request: never to providers that train on prompts, with `zeroRetention`
-/// only to ones that keep nothing, and with `sort` to the fastest first.
+/// only to ones that keep nothing, and with `cheapestFullWeights` to the cheapest host serving the model's
+/// original weights (hosts reporting a quantized format are skipped).
 struct Routing: Encodable {
+    static let quantizedFormats = ["fp4", "fp6", "fp8", "int4", "int8"]
+
     let disallowPromptTraining = true
     let zeroDataRetention: Bool?
     let sort: String?
+    let has: [String]?
 
-    init(zeroRetention: Bool, sort: String? = nil) {
+    init(zeroRetention: Bool, cheapestFullWeights: Bool = false) {
         zeroDataRetention = zeroRetention ? true : nil
-        self.sort = sort
+        sort = cheapestFullWeights ? "cost" : nil
+        has = cheapestFullWeights ? Self.quantizedFormats.map { "!quantization:\($0)" } : nil
     }
 }
 
@@ -363,7 +368,7 @@ public enum Rewrite {
         return try JSONEncoder().encode(Request(
             model: model,
             messages: [.init(role: "system", content: instructions + spellings), .init(role: "user", content: content)],
-            providerOptions: .init(gateway: Routing(zeroRetention: zeroRetention, sort: "tps"))
+            providerOptions: .init(gateway: Routing(zeroRetention: zeroRetention, cheapestFullWeights: true))
         ))
     }
 
