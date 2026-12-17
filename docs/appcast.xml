@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.18.1</title>
+      <description><![CDATA[Meetings: click a speaker's name to hear their three longest turns, so you can tell who it is before naming them.]]></description>
+      <pubDate>Thu, 17 Dec 2026 17:12:49 -0300</pubDate>
+      <sparkle:version>87</sparkle:version>
+      <sparkle:shortVersionString>0.18.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.18.1/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="Or/dWXprNDoejoapegDX9ywmVGKwqNK5jwsLi/n71b+gGjnti6rfuzWTua4EDuVu+asFJKxGqIKGDv4hqN4zCg==" length="18970477"/>
+    </item>
+    <item>
       <title>0.18.0</title>
       <description><![CDATA[Show & Tell: press ⇧⌥R, talk and mark the screen (hold ⇧ to draw or pin), press again and a prompt with your words and frames is on the clipboard. One window for everything: meetings on top, a pane per setting. Polish is now ⇧⌥P and WhatsApp export ⇧⌥E.]]></description>
       <pubDate>Thu, 17 Dec 2026 16:16:17 -0300</pubDate>
