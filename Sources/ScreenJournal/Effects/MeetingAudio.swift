@@ -139,7 +139,7 @@ enum MeetingAudioCodec {
         }
     }
 
-    /// Concatenates `[clipA, silence, clipB]` into a 32 kbps M4A for the Gray-Zone Pairwise Voxtral Gate.
+    /// Concatenates `[clipA, silence, clipB]` into a 32 kbps M4A for the Gray-Zone Pairwise MAI Gate.
     static func buildPairwiseProbeM4A(
         clipA: ArraySlice<Float>,
         clipB: ArraySlice<Float>,

@@ -78,6 +78,71 @@ struct MeetingDiarizationTests {
         #expect(result.segments[5].speakerID == "speaker_1") // absorbed tiny artifact
     }
 
+    @Test func briefSoundsCannotCreateVoicesOrChangeVoicePrints() {
+        let segments = [
+            TranscriptSegment(start: 0, end: 12, speakerID: "a", text: "First"),
+            TranscriptSegment(start: 12, end: 12.6, speakerID: "noise", text: "Huh"),
+            TranscriptSegment(start: 14, end: 14.7, speakerID: "b", text: "Sim"),
+            TranscriptSegment(start: 17, end: 30, speakerID: "b", text: "Second"),
+        ]
+        let vectors: [[Float]] = [[1, 0, 0], [0, 0, 1], [0, 0, 1], [0, 1, 0]]
+        let embeddings = segments.enumerated().map { i, segment in
+            MeetingDiarization.TimedEmbedding(segmentIndex: i, localSpeakerID: segment.speakerID,
+                                               start: segment.start, end: segment.end, vector: vectors[i])
+        }
+        for input in [embeddings, []] {
+            let result = MeetingDiarization.cluster(segments: segments, embeddings: input)
+            #expect(result.segments.map(\.speakerID) == ["speaker_1", "speaker_1", "speaker_2", "speaker_2"])
+            #expect(result.segments.map(\.text) == segments.map(\.text))
+            #expect(result.previewRanges["speaker_2"]?.start == 17)
+            #expect(result.speakingSeconds["speaker_1"] == 12.6)
+            if !input.isEmpty { #expect(result.centroids["speaker_1"] == vectors[0]) }
+        }
+    }
+
+    @Test func emptyRecordingHasNoSpeaker() {
+        let result = MeetingDiarization.cluster(segments: [], embeddings: [])
+        #expect(result.speakerOrder.isEmpty)
+    }
+
+    @Test func distinctVoicesSurviveAShortExchange() {
+        let segments = [
+            TranscriptSegment(start: 0, end: 2, speakerID: "a", text: "How are you?"),
+            TranscriptSegment(start: 2, end: 5, speakerID: "b", text: "Doing well, thanks."),
+        ]
+        let embeddings: [MeetingDiarization.TimedEmbedding] = [
+            .init(segmentIndex: 0, localSpeakerID: "a", start: 0, end: 2, vector: [1, 0]),
+            .init(segmentIndex: 1, localSpeakerID: "b", start: 2, end: 5, vector: [0, 1]),
+        ]
+        let result = MeetingDiarization.cluster(segments: segments, embeddings: embeddings)
+        #expect(result.speakerOrder.count == 2)
+    }
+
+    @Test func noUsableSpeechKeepsTextWithoutEnrollingVoices() {
+        let segments = (0..<4).map { i in
+            TranscriptSegment(start: Double(i), end: Double(i) + 0.5, speakerID: "s\(i)", text: "Hmm")
+        }
+        let result = MeetingDiarization.cluster(segments: segments, embeddings: [])
+        #expect(result.speakerOrder.count == 1)
+        #expect(result.segments.count == segments.count)
+        #expect(result.centroids.isEmpty)
+        #expect(result.previewRanges.isEmpty)
+    }
+
+    @Test func chunkLabelsDisambiguateSimilarVoicesAndReuniteFragments() {
+        let segments = ["a", "b", "a", "a"].enumerated().map { i, label in
+            TranscriptSegment(start: Double(i * 15), end: Double(i * 15 + 12), speakerID: label, text: "Speech")
+        }
+        let vectors: [[Float]] = [[1, 0, 0], [0.55, 0.835, 0], [0.30, 0, 0.954], [0.55, 0.835, 0]]
+        let embeddings = segments.enumerated().map { i, segment in
+            MeetingDiarization.TimedEmbedding(segmentIndex: i, chunkIndex: i == 3 ? 1 : 0,
+                                               localSpeakerID: segment.speakerID, start: segment.start,
+                                               end: segment.end, vector: vectors[i])
+        }
+        let result = MeetingDiarization.cluster(segments: segments, embeddings: embeddings)
+        #expect(result.segments.map(\.speakerID) == ["speaker_1", "speaker_2", "speaker_1", "speaker_2"])
+    }
+
     @Test func mergeDualTracksDropsAcousticEchoesAndSortsChronologically() {
         let mic = [
             TranscriptSegment(start: 1.0, end: 4.0, speakerID: "speaker_0", text: "Eu acho que devemos lançar amanhã"),

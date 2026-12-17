@@ -339,6 +339,10 @@ public enum Language: String, CaseIterable, Sendable {
         "Copy Transcript": "Copiar transcrição",
         "Open Folder": "Abrir pasta",
         "Delete Meeting": "Apagar reunião",
+        "Reprocess": "Reprocessar",
+        "Reprocess recording?": "Reprocessar gravação?",
+        "Reprocessing…": "Reprocessando…",
+        "A new transcript, speaker assignments and notes will replace the current ones only after processing succeeds.": "A transcrição, as identificações de voz e as notas atuais só serão substituídas se o processamento for concluído com sucesso.",
         "Delete this meeting?": "Apagar esta reunião?",
         "This permanently removes the recording, transcript, and notes for this meeting.":
             "Isso remove permanentemente o áudio, a transcrição e as notas desta reunião.",

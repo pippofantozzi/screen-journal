@@ -250,14 +250,19 @@ public enum Loudness {
 
 /// Speech to text on the gateway's transcription endpoint, with her words biasing what it hears.
 public enum Transcription {
+    public static let model = "microsoft/mai-transcribe-2.5"
+
     private struct Request: Encodable {
         struct Options: Encodable {
-            struct Mistral: Encodable {
-                let language: String?
-                let contextBias: [String]?
+            struct Azure: Encodable {
+                struct Diarization: Encodable { let enabled: Bool }
+                struct PhraseList: Encodable { let phrases: [String] }
+                let locales: [String]?
+                let phraseList: PhraseList?
+                let diarization: Diarization
             }
-            let mistral: Mistral
-            let gateway: Routing
+            let azure: Azure
+            let gateway = Routing(zeroRetention: true)
         }
         let audio: String
         let mediaType: String
@@ -276,12 +281,21 @@ public enum Transcription {
         }
     }
 
-    public static func request(audio: Data, mediaType: String = "audio/wav", words: [String], language: DictationLanguage, zeroRetention: Bool) throws -> Data {
-        let mistral = Request.Options.Mistral(language: language.code, contextBias: words.isEmpty ? nil : words)
+    public static func request(
+        audio: Data, mediaType: String = "audio/wav", words: [String], language: DictationLanguage, diarize: Bool = false
+    ) throws -> Data {
+        let locales: [String]? = switch language {
+        case .portuguese: ["pt-BR"]
+        case .english: ["en-US"]
+        case .automatic: nil
+        }
+        let azure = Request.Options.Azure(
+            locales: locales,
+            phraseList: words.isEmpty ? nil : .init(phrases: Array(words.prefix(DictationWords.limit))),
+            diarization: .init(enabled: diarize)
+        )
         return try JSONEncoder().encode(Request(
-            audio: audio.base64EncodedString(),
-            mediaType: mediaType,
-            providerOptions: .init(mistral: mistral, gateway: Routing(zeroRetention: zeroRetention))
+            audio: audio.base64EncodedString(), mediaType: mediaType, providerOptions: .init(azure: azure)
         ))
     }
 

@@ -12,12 +12,19 @@ struct MeetingPipeline: Sendable {
         meetingID: String,
         dictationWords: [String] = [],
         forceMono: Bool = false,
+        reprocess: Bool = false,
         onProgress: (@Sendable (MeetingRecord) -> Void)? = nil
     ) async -> Result<MeetingRecord, LabelError> {
         guard var record = meetingStore.loadMeeting(id: meetingID) else {
             return .failure(LabelError(message: "Meeting \(meetingID) not found."))
         }
-        if record.hasIdentifiedSpeakers {
+        let original = record
+        if reprocess {
+            record.segments = []
+            record.speakers = []
+            record.analysis = nil
+            record.ocrSummary = nil
+        } else if record.hasIdentifiedSpeakers {
             return await reanalyze(meetingID: meetingID, onProgress: onProgress)
         }
         guard let audioFilename = record.audioFilename else {
@@ -29,7 +36,7 @@ struct MeetingPipeline: Sendable {
         }
 
         func persist(_ updated: MeetingRecord) {
-            try? meetingStore.saveMeeting(updated)
+            if !reprocess { try? meetingStore.saveMeeting(updated) }
             onProgress?(updated)
         }
 
@@ -60,19 +67,19 @@ struct MeetingPipeline: Sendable {
         let remote: ChunkedTranscript
         var micSegments: [TranscriptSegment] = []
         do {
-            remote = try await transcribe(remoteTrack, as: .remote, meetingID: meetingID, words: biasWords, language: record.language)
+            remote = try await transcribe(remoteTrack, as: .remote, meetingID: meetingID, words: biasWords, language: record.language, useCheckpoints: !reprocess)
         } catch {
             return fail(stage: "transcribe", message: (error as? LabelError)?.message ?? error.localizedDescription)
         }
         if useDualTrack {
             do {
-                micSegments = try await transcribe(audio.track(.left), as: .mic, meetingID: meetingID, words: biasWords, language: record.language).segments
+                micSegments = try await transcribe(audio.track(.left), as: .mic, meetingID: meetingID, words: biasWords, language: record.language, useCheckpoints: !reprocess).segments
             } catch {
                 return fail(stage: "transcribe_mic", message: (error as? LabelError)?.message ?? error.localizedDescription)
             }
         }
 
-        // Stage 2: Global CoreML voice clustering + People matching + Gray-Zone Pairwise Voxtral Gate.
+        // Stage 2: Global CoreML voice clustering + People matching + Gray-Zone Pairwise MAI Gate.
         record.status = .matchingSpeakers
         persist(record)
 
@@ -84,6 +91,9 @@ struct MeetingPipeline: Sendable {
             ? MeetingDiarization.mergeDualTracks(micSegments: micSegments, remoteSegments: clustered.segments)
             : clustered.segments
 
+        if reprocess && mergedSegments.isEmpty {
+            return fail(stage: "transcribe", message: "No speech found in the recording.")
+        }
         let directory = meetingStore.loadPeople()
         var recognized: [(speakerID: String, personID: UUID, centroid: [Float]?)] = []
         var slots: [SpeakerSlot] = []
@@ -169,20 +179,26 @@ struct MeetingPipeline: Sendable {
             slots.append(slot)
         }
 
-        let heardAt = record.startedAt
-        let recognition = meetingStore.updatePeople { current in
-            recognized.reduce(current) { people, match in
-                people.attributing(
-                    speakerID: match.speakerID,
-                    meetingID: meetingID,
-                    embedding: match.centroid,
-                    at: heardAt,
-                    to: match.personID,
-                    insteadOf: nil
-                )
+        func saveRecognition() -> Result<PeopleDirectory, LabelError> {
+            meetingStore.updatePeople { current in
+                var directory = current
+                if reprocess {
+                    for slot in original.speakers {
+                        directory = directory.attributing(
+                            speakerID: slot.rawID, meetingID: meetingID, embedding: nil, at: original.startedAt,
+                            to: nil, insteadOf: slot.personID
+                        )
+                    }
+                }
+                return recognized.reduce(directory) { people, match in
+                    people.attributing(
+                        speakerID: match.speakerID, meetingID: meetingID, embedding: match.centroid,
+                        at: original.startedAt, to: match.personID, insteadOf: nil
+                    )
+                }
             }
         }
-        let updatedDirectory = (try? recognition.get()) ?? directory
+        let updatedDirectory = reprocess ? directory : ((try? saveRecognition().get()) ?? directory)
 
         record.speakers = slots
         record.segments = mergedSegments
@@ -195,7 +211,7 @@ struct MeetingPipeline: Sendable {
         // Stage 3: write model structured breakdown (TL;DR, Decisions, Action Items, Topics, Speaker Guesses).
         record.status = .analyzing
         persist(record)
-        meetingStore.clearChunks(meetingID: meetingID)
+        if !reprocess { meetingStore.clearChunks(meetingID: meetingID) }
 
         switch await gateway.analyzeMeeting(
             record: record,
@@ -205,7 +221,21 @@ struct MeetingPipeline: Sendable {
         case .success(let analysis):
             record = record.applying(analysis: analysis, directory: updatedDirectory)
             record.status = .ready
-            persist(record)
+            if reprocess {
+                guard meetingStore.loadMeeting(id: meetingID) == original else {
+                    return .failure(LabelError(message: "Meeting changed during reprocessing. Try again."))
+                }
+                do {
+                    try meetingStore.saveMeeting(record)
+                    _ = try saveRecognition().get()
+                } catch {
+                    try? meetingStore.saveMeeting(original)
+                    return .failure((error as? LabelError) ?? LabelError(message: error.localizedDescription))
+                }
+                meetingStore.clearChunks(meetingID: meetingID)
+            } else {
+                persist(record)
+            }
             refreshDaySummary(for: record)
             return .success(record)
         case .failure(let error):
@@ -258,15 +288,15 @@ struct MeetingPipeline: Sendable {
 
     private func transcribe(
         _ audio: MeetingAudio.Track, as track: TranscriptChunkKey.Track, meetingID: String,
-        words: [String], language: DictationLanguage
+        words: [String], language: DictationLanguage, useCheckpoints: Bool
     ) async throws -> ChunkedTranscript {
-        let chunks = try MeetingDiarization.chunkRanges(sampleCount: audio.count, sampleRate: audio.sampleRate, read: audio.read)
+        let chunks = try MeetingDiarization.chunkRanges(sampleCount: audio.count, sampleRate: audio.sampleRate, targetSeconds: 3600, read: audio.read)
         var segments: [TranscriptSegment] = []
         var indices: [Int] = []
         for (index, range) in chunks.enumerated() {
             let key = TranscriptChunkKey(track: track, startSample: range.startSample, endSample: range.endSample, language: language)
             let result: [TranscriptSegment]
-            if let saved = meetingStore.loadChunk(key, meetingID: meetingID) {
+            if useCheckpoints, let saved = meetingStore.loadChunk(key, meetingID: meetingID) {
                 result = saved
             } else {
                 guard let data = try audio.encodedChunk(range.startSample..<range.endSample) else { continue }
@@ -274,7 +304,7 @@ struct MeetingPipeline: Sendable {
                     data, words: words, language: language, diarize: track == .remote,
                     chunkOffset: range.startSeconds, chunkDuration: range.durationSeconds
                 ).get()
-                meetingStore.saveChunk(result, key: key, meetingID: meetingID)
+                if useCheckpoints { meetingStore.saveChunk(result, key: key, meetingID: meetingID) }
             }
             for segment in result {
                 var labeled = segment
@@ -286,7 +316,7 @@ struct MeetingPipeline: Sendable {
         return ChunkedTranscript(segments: segments, chunkIndices: indices)
     }
 
-    /// Gray-Zone Pairwise Voxtral Gate: verifies borderline (`0.52 <= cos < 0.80`) matches using up to 2 voice clips.
+    /// Gray-Zone Pairwise MAI Gate: verifies borderline (`0.52 <= cos < 0.80`) matches using up to 2 voice clips.
     private func verifyGrayZonePair(
         speakerID: String,
         person: Person,

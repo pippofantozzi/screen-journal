@@ -421,7 +421,7 @@ public enum PeopleMatcher {
     }
 }
 
-/// Builds a bounded Voxtral `context_bias` list from saved People, dictation words, and window title.
+/// Builds a bounded MAI phrase list from saved People, dictation words, and window title.
 public enum MeetingContextBias {
     public static func words(
         people: [Person],

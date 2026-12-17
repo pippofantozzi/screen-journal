@@ -12,7 +12,7 @@ struct MeetingRecoveryTests {
 
     @Test func chunkCheckpointNameChangesWithTrackRangeAndLanguage() {
         let base = TranscriptChunkKey(track: .remote, startSample: 0, endSample: 9_600_000, language: .portuguese)
-        #expect(base.filename == "remote-0-9600000-portuguese.json")
+        #expect(base.filename == "mai-2.5-remote-0-9600000-portuguese.json")
         let variants = [
             TranscriptChunkKey(track: .mic, startSample: 0, endSample: 9_600_000, language: .portuguese),
             TranscriptChunkKey(track: .remote, startSample: 1, endSample: 9_600_000, language: .portuguese),

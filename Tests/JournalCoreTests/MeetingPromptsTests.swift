@@ -3,37 +3,35 @@ import Testing
 @testable import JournalCore
 
 struct MeetingPromptsTests {
-    @Test func voxtralRequestIncludesDiarizeAndSegmentTimestamps() throws {
-        let data = try MeetingTranscription.request(
+    @Test func maiRequestEnablesDiarizationAndZeroRetention() throws {
+        let data = try Transcription.request(
             audio: Data([1, 2, 3]),
             mediaType: "audio/mp4",
             words: ["Forgia", "Ana"],
             language: .portuguese,
-            diarize: true,
-            zeroRetention: true
+            diarize: true
         )
         let obj = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let options = try #require(obj["providerOptions"] as? [String: Any])
-        let mistral = try #require(options["mistral"] as? [String: Any])
+        let azure = try #require(options["azure"] as? [String: Any])
         let gateway = try #require(options["gateway"] as? [String: Any])
-        #expect(mistral["diarize"] as? Bool == true)
-        #expect(mistral["timestampGranularities"] as? [String] == ["segment"])
-        #expect(mistral["language"] as? String == "pt")
-        #expect(mistral["contextBias"] as? [String] == ["Forgia", "Ana"])
+        #expect((azure["diarization"] as? [String: Bool])?["enabled"] == true)
+        #expect(azure["locales"] as? [String] == ["pt-BR"])
+        #expect((azure["phraseList"] as? [String: [String]])?["phrases"] == ["Forgia", "Ana"])
         #expect(gateway["zeroDataRetention"] as? Bool == true)
         #expect(gateway["disallowPromptTraining"] as? Bool == true)
     }
 
-    @Test func voxtralResponseReadsProviderMetadataMistralSegments() throws {
+    @Test func maiResponseReadsProviderMetadataAzurePhrases() throws {
         let payload = """
         {
           "text": "Oi tudo bem",
           "providerMetadata": {
-            "mistral": {
-              "segments": [
-                { "startSecond": 0.5, "endSecond": 2.0, "speakerId": "speaker_0", "text": "Oi" },
-                { "startSecond": 2.2, "endSecond": 4.0, "speakerId": "speaker_1", "text": "Tudo bem" },
-                { "startSecond": 10.5, "endSecond": 12.0, "speakerId": "speaker_1", "text": "Ghost" }
+            "azure": {
+              "phrases": [
+                { "offsetMilliseconds": 500, "durationMilliseconds": 1500, "speaker": 0, "text": "Oi" },
+                { "offsetMilliseconds": 2200, "durationMilliseconds": 1800, "speaker": 1, "text": "Tudo bem" },
+                { "offsetMilliseconds": 10500, "durationMilliseconds": 1500, "speaker": 1, "text": "Ghost" }
               ]
             }
           }
@@ -45,6 +43,20 @@ struct MeetingPromptsTests {
         #expect(segs[0].start == 600.5)
         #expect(segs[0].speakerID == "speaker_0")
         #expect(segs[1].speakerID == "speaker_1")
+    }
+
+    @Test func unlabeledSpeechCannotVerifyAnIdentity() throws {
+        let data = Data(#"{"text":"Hello","segments":[{"startSecond":0,"endSecond":2,"text":"Hello"}]}"#.utf8)
+        guard case .failure = MeetingTranscription.segments(from: data, requireSpeakers: true) else {
+            Issue.record("Unlabeled speech was accepted as diarized")
+            return
+        }
+        #expect(try MeetingTranscription.segments(from: data).get().first?.text == "Hello")
+    }
+
+    @Test func oneContinuousPhraseCanSpanBothVoiceClips() {
+        let speech = TranscriptSegment(start: 0, end: 10, speakerID: "speaker_0", text: "Hello again")
+        #expect(PairwiseVoiceGate.isSameSpeaker(segments: [speech], boundarySeconds: 5))
     }
 
     @Test func pairwiseVoiceGateMatchesSameDominantSpeakerAcrossBoundary() {

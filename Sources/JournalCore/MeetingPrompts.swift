@@ -1,35 +1,18 @@
 import Foundation
 
-/// Voxtral diarized transcription request/response wire codec for Vercel AI Gateway.
 public enum MeetingTranscription {
-    private struct Request: Encodable {
-        struct Options: Encodable {
-            struct Mistral: Encodable {
-                let diarize: Bool
-                let timestampGranularities: [String]
-                let language: String?
-                let contextBias: [String]?
-            }
-            let mistral: Mistral
-            let gateway: Routing
-        }
-        let audio: String
-        let mediaType: String
-        let providerOptions: Options
-    }
-
     private struct Response: Decodable {
         struct ProviderMetadata: Decodable {
-            struct Mistral: Decodable {
-                struct Segment: Decodable {
-                    let startSecond: Double
-                    let endSecond: Double
-                    let speakerId: String?
+            struct Azure: Decodable {
+                struct Phrase: Decodable {
+                    let offsetMilliseconds: Double
+                    let durationMilliseconds: Double
+                    let speaker: Int?
                     let text: String
                 }
-                let segments: [Segment]?
+                let phrases: [Phrase]?
             }
-            let mistral: Mistral?
+            let azure: Azure?
         }
         struct TopSegment: Decodable {
             let startSecond: Double?
@@ -41,44 +24,31 @@ public enum MeetingTranscription {
         let providerMetadata: ProviderMetadata?
     }
 
-    public static func request(
-        audio: Data,
-        mediaType: String = "audio/mp4",
-        words: [String] = [],
-        language: DictationLanguage = .default,
-        diarize: Bool = true,
-        zeroRetention: Bool = true
-    ) throws -> Data {
-        let mistral = Request.Options.Mistral(
-            diarize: diarize,
-            timestampGranularities: ["segment"],
-            language: language.code,
-            contextBias: words.isEmpty ? nil : Array(words.prefix(DictationWords.limit))
-        )
-        return try JSONEncoder().encode(Request(
-            audio: audio.base64EncodedString(),
-            mediaType: mediaType,
-            providerOptions: .init(mistral: mistral, gateway: Routing(zeroRetention: zeroRetention))
-        ))
-    }
-
     public static func segments(
         from data: Data,
         chunkOffset: Double = 0,
         chunkDuration: Double? = nil,
-        defaultSpeakerID: String = "speaker_0"
+        defaultSpeakerID: String = "speaker_0",
+        requireSpeakers: Bool = false
     ) -> Result<[TranscriptSegment], LabelError> {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
             return .failure(LabelError(message: "Unexpected reply: \(String(decoding: data.prefix(200), as: UTF8.self))"))
         }
+        if requireSpeakers, !(response.text ?? "").isEmpty || response.segments?.isEmpty == false ||
+            response.providerMetadata?.azure?.phrases?.isEmpty == false {
+            guard let phrases = response.providerMetadata?.azure?.phrases, !phrases.isEmpty,
+                  phrases.allSatisfy({ $0.speaker != nil }) else {
+                return .failure(LabelError(message: "Missing speaker labels in transcription."))
+            }
+        }
         var rawSegments: [TranscriptSegment] = []
-        if let mistralSegments = response.providerMetadata?.mistral?.segments, !mistralSegments.isEmpty {
-            rawSegments = mistralSegments.map { seg in
+        if let phrases = response.providerMetadata?.azure?.phrases, !phrases.isEmpty {
+            rawSegments = phrases.map { phrase in
                 TranscriptSegment(
-                    start: seg.startSecond,
-                    end: seg.endSecond,
-                    speakerID: (seg.speakerId?.isEmpty == false ? seg.speakerId! : defaultSpeakerID),
-                    text: seg.text
+                    start: phrase.offsetMilliseconds / 1000,
+                    end: (phrase.offsetMilliseconds + phrase.durationMilliseconds) / 1000,
+                    speakerID: phrase.speaker.map { "speaker_\($0)" } ?? defaultSpeakerID,
+                    text: phrase.text
                 )
             }
         } else if let topSegments = response.segments, !topSegments.isEmpty {
@@ -108,19 +78,17 @@ public enum MeetingTranscription {
     }
 }
 
-/// Decides whether two concatenated clips (`[clipA, silence, clipB]`) belong to the same speaker in Voxtral's output.
+/// Decides whether two concatenated clips (`[clipA, silence, clipB]`) belong to the same speaker in MAI's output.
 public enum PairwiseVoiceGate {
     public static func isSameSpeaker(segments: [TranscriptSegment], boundarySeconds: Double) -> Bool {
         var beforeDurations: [String: Double] = [:]
         var afterDurations: [String: Double] = [:]
 
         for seg in segments where seg.duration > 0.05 {
-            let mid = (seg.start + seg.end) / 2.0
-            if mid < boundarySeconds {
-                beforeDurations[seg.speakerID, default: 0] += seg.duration
-            } else {
-                afterDurations[seg.speakerID, default: 0] += seg.duration
-            }
+            let before = min(seg.end, boundarySeconds) - seg.start
+            let after = seg.end - max(seg.start, boundarySeconds)
+            if before > 0.05 { beforeDurations[seg.speakerID, default: 0] += before }
+            if after > 0.05 { afterDurations[seg.speakerID, default: 0] += after }
         }
         guard let domBefore = beforeDurations.max(by: { $0.value < $1.value })?.key,
               let domAfter = afterDurations.max(by: { $0.value < $1.value })?.key

@@ -141,27 +141,27 @@ struct WAVTests {
 
 struct TranscriptionTests {
     @Test func theRequestGivesTheLanguageAndBiasesTowardTheWords() throws {
-        let body = try json(Transcription.request(audio: Data([1, 2, 3]), words: ["Forgia"], language: .portuguese, zeroRetention: true))
+        let body = try json(Transcription.request(audio: Data([1, 2, 3]), words: ["Forgia"], language: .portuguese))
         #expect(body["audio"] as? String == "AQID")
         #expect(body["mediaType"] as? String == "audio/wav")
         let options = try #require(body["providerOptions"] as? [String: Any])
-        let mistral = try #require(options["mistral"] as? [String: Any])
-        #expect(mistral["language"] as? String == "pt")
-        #expect(mistral["contextBias"] as? [String] == ["Forgia"])
+        let azure = try #require(options["azure"] as? [String: Any])
+        #expect(azure["locales"] as? [String] == ["pt-BR"])
+        #expect((azure["phraseList"] as? [String: [String]])?["phrases"] == ["Forgia"])
         let gateway = try #require(options["gateway"] as? [String: Any])
         #expect(gateway["zeroDataRetention"] as? Bool == true)
         #expect(gateway["disallowPromptTraining"] as? Bool == true)
     }
 
     @Test func automaticLeavesTheLanguageToTheModelAndNoWordsSendsNoBias() throws {
-        let body = try json(Transcription.request(audio: Data(), words: [], language: .automatic, zeroRetention: true))
-        let mistral = try #require((body["providerOptions"] as? [String: Any])?["mistral"] as? [String: Any])
-        #expect(mistral["language"] == nil)
-        #expect(mistral["contextBias"] == nil)
+        let body = try json(Transcription.request(audio: Data(), words: [], language: .automatic))
+        let azure = try #require((body["providerOptions"] as? [String: Any])?["azure"] as? [String: Any])
+        #expect(azure["locales"] == nil)
+        #expect(azure["phraseList"] == nil)
     }
 
     @Test func voiceNotesGoAsTheirOwnFormat() throws {
-        let body = try json(Transcription.request(audio: Data(), mediaType: Transcription.mediaType(ofFile: "a/b.opus"), words: [], language: .automatic, zeroRetention: true))
+        let body = try json(Transcription.request(audio: Data(), mediaType: Transcription.mediaType(ofFile: "a/b.opus"), words: [], language: .automatic))
         #expect(body["mediaType"] as? String == "audio/ogg")
         #expect(Transcription.mediaType(ofFile: "x.M4A") == "audio/mp4")
         #expect(Transcription.mediaType(ofFile: "x.mp3") == "audio/mpeg")

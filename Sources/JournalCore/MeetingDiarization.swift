@@ -1,6 +1,6 @@
 import Foundation
 
-/// Pure chunking, hallucination trimming, global agglomerative voice clustering, and dual-track merging.
+/// Pure chunking, hallucination trimming, speaker alignment, and dual-track merging.
 public enum MeetingDiarization {
     public struct ChunkRange: Equatable, Sendable {
         public let startSample: Int
@@ -115,7 +115,7 @@ public enum MeetingDiarization {
         return ranges
     }
 
-    /// Drops Voxtral tail hallucinations (`start >= chunkDuration - 0.1`), clamps `end`, and collapses 3x+ exact loops.
+    /// Drops MAI tail hallucinations (`start >= chunkDuration - 0.1`), clamps `end`, and collapses 3x+ exact loops.
     public static func trimHallucinations(_ segments: [TranscriptSegment], chunkDuration: Double) -> [TranscriptSegment] {
         var cleaned: [TranscriptSegment] = []
         var repeatText = ""
@@ -144,182 +144,72 @@ public enum MeetingDiarization {
         return cleaned
     }
 
-    /// Global average-linkage agglomerative clustering of per-segment voice embeddings across all chunks.
-    public static func cluster(
-        segments: [TranscriptSegment],
-        embeddings: [TimedEmbedding],
-        distanceThreshold: Float = 0.50,
-        minClusterSeconds: Double = 10.0,
-        absorbCosineThreshold: Float = 0.42
-    ) -> ClusterResult {
+    private static let matchSimilarity: Float = 0.52
+    public static let minimumVoiceSeconds = 1.5
+
+    /// Preserve MAI turns within each request and align recurring voices across requests.
+    public static func cluster(segments: [TranscriptSegment], embeddings: [TimedEmbedding]) -> ClusterResult {
         guard !segments.isEmpty else {
             return ClusterResult(segments: [], speakerOrder: [], centroids: [:], previewRanges: [:], speakingSeconds: [:])
         }
-        guard !embeddings.isEmpty else {
-            return fallbackWithoutEmbeddings(segments: segments)
-        }
+        let samples = embeddings.filter { $0.duration >= minimumVoiceSeconds }
+        guard !samples.isEmpty else { return fallbackWithoutEmbeddings(segments: segments) }
 
-        // Exact Lance-Williams average-linkage clustering on cosine distance (1 - dot).
-        let n = embeddings.count
-        var clusterMembers: [[Int]] = (0..<n).map { [$0] }
-        var active = Array(repeating: true, count: n)
-        var distances = (0..<n).map { i in
-            ((i + 1)..<n).map { j in
-                max(0, 1 - VoiceMath.cosineSimilarity(embeddings[i].vector, embeddings[j].vector))
-            }
-        }
-        func distance(_ i: Int, _ j: Int) -> Float {
-            distances[min(i, j)][abs(i - j) - 1]
-        }
-        func nearestAfter(_ i: Int) -> Int? {
-            var best: Int?
-            var minimum = Float.infinity
-            for j in (i + 1)..<n where active[j] {
-                let d = distance(i, j)
-                if d < minimum {
-                    best = j
-                    minimum = d
-                }
-            }
-            return best
-        }
-        var nearest = (0..<n).map(nearestAfter)
-
-        while true {
-            var bestI = -1
-            var bestJ = -1
-            var bestD = Float.infinity
-            for i in 0..<n where active[i] {
-                if let j = nearest[i], distance(i, j) < bestD {
-                    bestD = distance(i, j)
-                    bestI = i
-                    bestJ = j
-                }
-            }
-            guard bestI >= 0, bestD <= distanceThreshold else { break }
-
-            let sizeI = Float(clusterMembers[bestI].count)
-            let sizeJ = Float(clusterMembers[bestJ].count)
-            let combinedSize = sizeI + sizeJ
-            for k in 0..<n where active[k] && k != bestI && k != bestJ {
-                let updated = (sizeI * distance(bestI, k) + sizeJ * distance(bestJ, k)) / combinedSize
-                distances[min(bestI, k)][abs(bestI - k) - 1] = updated
-            }
-            clusterMembers[bestI].append(contentsOf: clusterMembers[bestJ])
-            clusterMembers[bestJ].removeAll()
-            active[bestJ] = false
-            distances[bestJ] = []
-            // Only the merged row and rows whose closest pair changed need another search.
-            nearest[bestI] = nearestAfter(bestI)
-            for k in 0..<bestJ where active[k] && k != bestI {
-                guard let j = nearest[k] else { continue }
-                if j == bestI || j == bestJ {
-                    nearest[k] = nearestAfter(k)
-                } else if k < bestI {
-                    let d = distance(k, bestI)
-                    if d < distance(k, j) || (d == distance(k, j) && bestI < j) { nearest[k] = bestI }
-                }
-            }
-        }
-
-        // Collect active clusters and absorb tiny <10s artifacts into closest major cluster when cos >= 0.42.
-        struct Cluster {
+        struct Voice {
             var members: [Int]
-            var totalDuration: Double
             var centroid: [Float]
+            var chunks: Set<Int>
         }
-
-        var clusters: [Cluster] = []
-        for i in 0..<n where active[i] {
-            let members = clusterMembers[i]
-            let totalDur = members.reduce(0.0) { $0 + max(0.2, embeddings[$1].duration) }
-            let centroid = VoiceMath.weightedMean(members.map { (embeddings[$0].vector, Float(max(0.2, embeddings[$0].duration))) })
-            clusters.append(Cluster(members: members, totalDuration: totalDur, centroid: centroid))
+        func centroid(_ members: [Int]) -> [Float] {
+            VoiceMath.weightedMean(members.map { (samples[$0].vector, Float(min(10, samples[$0].duration))) })
         }
-
-        var majorIndices = clusters.indices.filter { clusters[$0].totalDuration >= minClusterSeconds }
-        if !majorIndices.isEmpty {
-            var absorbed = Set<Int>()
-            for idx in clusters.indices where clusters[idx].totalDuration < minClusterSeconds {
-                var bestMajor = -1
-                var bestSim: Float = -1
-                for m in majorIndices {
-                    let sim = VoiceMath.cosineSimilarity(clusters[idx].centroid, clusters[m].centroid)
-                    if sim > bestSim {
-                        bestSim = sim
-                        bestMajor = m
-                    }
-                }
-                let threshold = clusters[idx].totalDuration < 3.0 ? min(absorbCosineThreshold, 0.20) : absorbCosineThreshold
-                if bestMajor >= 0 && bestSim >= threshold {
-                    clusters[bestMajor].members.append(contentsOf: clusters[idx].members)
-                    clusters[bestMajor].totalDuration += clusters[idx].totalDuration
-                    clusters[bestMajor].centroid = VoiceMath.weightedMean(
-                        clusters[bestMajor].members.map { (embeddings[$0].vector, Float(max(0.2, embeddings[$0].duration))) }
-                    )
-                    absorbed.insert(idx)
+        let chunks = Dictionary(grouping: samples.indices) { samples[$0].chunkIndex }
+        var voices: [Voice] = []
+        for chunk in chunks.keys.sorted() {
+            let labels = Dictionary(grouping: chunks[chunk] ?? []) { samples[$0].localSpeakerID }
+            let groups = labels.values.sorted { $0[0] < $1[0] }
+            let centers = groups.map(centroid)
+            var matches: [(group: Int, voice: Int, score: Float)] = []
+            for group in groups.indices {
+                for voice in voices.indices {
+                    let score = VoiceMath.cosineSimilarity(centers[group], voices[voice].centroid)
+                    if score >= matchSimilarity { matches.append((group, voice, score)) }
                 }
             }
-            clusters = clusters.enumerated().filter { !absorbed.contains($0.offset) }.map(\.element)
-            majorIndices = Array(clusters.indices)
+            var linked = Set<Int>()
+            for match in matches.sorted(by: { $0.score > $1.score }) {
+                guard !linked.contains(match.group), !voices[match.voice].chunks.contains(chunk) else { continue }
+                voices[match.voice].members += groups[match.group]
+                voices[match.voice].chunks.insert(chunk)
+                voices[match.voice].centroid = centroid(voices[match.voice].members)
+                linked.insert(match.group)
+            }
+            for group in groups.indices where !linked.contains(group) {
+                let members = groups[group]
+                if members.count == 1, samples[members[0]].duration < 4,
+                   let similar = voices.indices.max(by: {
+                       VoiceMath.cosineSimilarity(voices[$0].centroid, centers[group]) <
+                       VoiceMath.cosineSimilarity(voices[$1].centroid, centers[group])
+                   }), VoiceMath.cosineSimilarity(voices[similar].centroid, centers[group]) >= matchSimilarity {
+                    voices[similar].members += members
+                } else {
+                    voices.append(Voice(members: members, centroid: centers[group], chunks: [chunk]))
+                }
+            }
         }
 
-        // Order clusters chronologically by earliest segment index.
-        clusters.sort { lhs, rhs in
-            let lFirst = lhs.members.map { embeddings[$0].segmentIndex }.min() ?? Int.max
-            let rFirst = rhs.members.map { embeddings[$0].segmentIndex }.min() ?? Int.max
-            return lFirst < rFirst
-        }
-
-        var segToCluster: [Int: String] = [:]
-        var speakerOrder: [String] = []
+        var assignments: [Int: String] = [:]
+        var order: [String] = []
         var centroids: [String: [Float]] = [:]
-        var previewRanges: [String: PreviewRange] = [:]
-
-        for (index, cluster) in clusters.enumerated() {
-            let canonicalID = "speaker_\(index + 1)"
-            speakerOrder.append(canonicalID)
-            centroids[canonicalID] = cluster.centroid
-            for memberIdx in cluster.members {
-                segToCluster[embeddings[memberIdx].segmentIndex] = canonicalID
-            }
-            if let preview = choosePreviewRange(memberIndices: cluster.members, embeddings: embeddings, centroid: cluster.centroid) {
-                previewRanges[canonicalID] = preview
-            }
+        var previews: [String: PreviewRange] = [:]
+        for (index, voice) in voices.enumerated() {
+            let id = "speaker_\(index + 1)"
+            order.append(id)
+            centroids[id] = voice.centroid
+            for member in voice.members { assignments[samples[member].segmentIndex] = id }
+            previews[id] = choosePreviewRange(memberIndices: voice.members, embeddings: samples, centroid: voice.centroid)
         }
-
-        // Assign unembedded ultra-short segments to nearest embedded segment with same localSpeakerID or nearest time.
-        var relabeled = segments
-        for i in relabeled.indices {
-            if let assigned = segToCluster[i] {
-                relabeled[i].speakerID = assigned
-                continue
-            }
-            let seg = relabeled[i]
-            let sameLocal = embeddings.min { lhs, rhs in
-                let lMatch = lhs.localSpeakerID == seg.speakerID ? 0.0 : 10_000.0
-                let rMatch = rhs.localSpeakerID == seg.speakerID ? 0.0 : 10_000.0
-                return (lMatch + abs(lhs.start - seg.start)) < (rMatch + abs(rhs.start - seg.start))
-            }
-            if let nearest = sameLocal, let assigned = segToCluster[nearest.segmentIndex] {
-                relabeled[i].speakerID = assigned
-            } else if let first = speakerOrder.first {
-                relabeled[i].speakerID = first
-            }
-        }
-
-        var speakingSeconds: [String: Double] = [:]
-        for seg in relabeled {
-            speakingSeconds[seg.speakerID, default: 0] += seg.duration
-        }
-
-        return ClusterResult(
-            segments: relabeled,
-            speakerOrder: speakerOrder,
-            centroids: centroids,
-            previewRanges: previewRanges,
-            speakingSeconds: speakingSeconds
-        )
+        return assignedResult(segments, assignments, order, centroids, previews)
     }
 
     /// Selects up to `count` clean, centroid-aligned audio windows (e.g. 7s each) for voice clips or pairwise checks.
@@ -334,7 +224,7 @@ public enum MeetingDiarization {
         let candidates: [(start: Double, end: Double, score: Float)] = embeddings.compactMap { emb in
             guard emb.segmentIndex < segments.count,
                   segments[emb.segmentIndex].speakerID == speakerID,
-                  emb.duration >= 1.5
+                  emb.duration >= minimumVoiceSeconds
             else { return nil }
             let sim = VoiceMath.cosineSimilarity(emb.vector, centroid)
             let lengthBonus = min(Float(emb.duration) / Float(clipSeconds), 1.0) * 0.15
@@ -397,26 +287,47 @@ public enum MeetingDiarization {
     private static func fallbackWithoutEmbeddings(segments: [TranscriptSegment]) -> ClusterResult {
         var mapping: [String: String] = [:]
         var order: [String] = []
-        var speaking: [String: Double] = [:]
         var previews: [String: PreviewRange] = [:]
-        var relabeled: [TranscriptSegment] = []
-
-        for seg in segments {
-            let canonical: String
-            if let existing = mapping[seg.speakerID] {
-                canonical = existing
-            } else {
-                canonical = "speaker_\(order.count + 1)"
-                mapping[seg.speakerID] = canonical
-                order.append(canonical)
+        var assignments: [Int: String] = [:]
+        for (i, seg) in segments.enumerated() where seg.duration >= minimumVoiceSeconds {
+            if mapping[seg.speakerID] == nil {
+                let id = "speaker_\(order.count + 1)"
+                mapping[seg.speakerID] = id
+                order.append(id)
+                previews[id] = PreviewRange(start: seg.start, end: min(seg.end, seg.start + 4.5))
             }
-            speaking[canonical, default: 0] += seg.duration
-            if previews[canonical] == nil && seg.duration >= 1.5 {
-                previews[canonical] = PreviewRange(start: seg.start, end: min(seg.end, seg.start + 4.5))
-            }
-            relabeled.append(TranscriptSegment(start: seg.start, end: seg.end, speakerID: canonical, text: seg.text))
+            assignments[i] = mapping[seg.speakerID]
         }
-        return ClusterResult(segments: relabeled, speakerOrder: order, centroids: [:], previewRanges: previews, speakingSeconds: speaking)
+        if order.isEmpty { order.append("speaker_1") }
+        return assignedResult(segments, assignments, order, [:], previews)
+    }
+
+    private static func assignedResult(
+        _ segments: [TranscriptSegment], _ assignments: [Int: String], _ order: [String],
+        _ centroids: [String: [Float]], _ previews: [String: PreviewRange]
+    ) -> ClusterResult {
+        let anchors = segments.indices.filter { assignments[$0] != nil && segments[$0].duration >= minimumVoiceSeconds }
+        let byLabel = Dictionary(grouping: anchors) { segments[$0].speakerID }
+        var relabeled = segments
+        var speaking: [String: Double] = [:]
+        for (i, seg) in segments.enumerated() {
+            func gap(_ index: Int) -> Double {
+                let other = segments[index]
+                return max(0, other.start - seg.end, seg.start - other.end)
+            }
+            let id: String
+            if let assigned = assignments[i] {
+                id = assigned
+            } else {
+                let candidates = byLabel[seg.speakerID] ?? anchors
+                let closest = candidates.min { gap($0) < gap($1) }
+                id = closest.flatMap { assignments[$0] } ?? order[0]
+            }
+            relabeled[i].speakerID = id
+            speaking[id, default: 0] += seg.duration
+        }
+        return ClusterResult(segments: relabeled, speakerOrder: order, centroids: centroids,
+                             previewRanges: previews, speakingSeconds: speaking)
     }
 
     private static func tokenJaccard(_ a: String, _ b: String) -> Double {

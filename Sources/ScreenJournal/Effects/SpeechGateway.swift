@@ -5,8 +5,6 @@ import JournalCore
 struct SpeechGateway: Sendable {
     static let transcriptionURL = URL(string: "https://ai-gateway.vercel.sh/v4/ai/transcription-model")!
     static let chatURL = URL(string: "https://ai-gateway.vercel.sh/v1/chat/completions")!
-    /// About 1.4 s for a short clip, steadily; told the language, or left to detect it.
-    static let transcriptionModel = "mistral/voxtral-small-transcribe-3"
     /// Small and fast, zero retention on every host; routed to the cheapest one serving full weights.
     static let writeModel = "meta/muse-ember-1.1"
     static let zeroRetention = true
@@ -23,16 +21,23 @@ struct SpeechGateway: Sendable {
 
     /// Empty when nothing was said. `mediaType` is WAV for dictation, Ogg for a WhatsApp voice note.
     func transcribe(_ audio: Data, mediaType: String = "audio/wav", words: [String], language: DictationLanguage, timeout: TimeInterval = 60) async -> Result<String, LabelError> {
+        await speech(audio, mediaType: mediaType, words: words, language: language, diarize: false, timeout: timeout)
+            .flatMap(Transcription.text)
+    }
+
+    private func speech(
+        _ audio: Data, mediaType: String, words: [String], language: DictationLanguage, diarize: Bool, timeout: TimeInterval
+    ) async -> Result<Data, LabelError> {
         let body: Data
         do {
-            body = try Transcription.request(audio: audio, mediaType: mediaType, words: words, language: language, zeroRetention: Self.zeroRetention)
+            body = try Transcription.request(audio: audio, mediaType: mediaType, words: words, language: language, diarize: diarize)
         } catch { return .failure(LabelError(message: error.localizedDescription)) }
         let headers = [
             "ai-gateway-protocol-version": "0.0.1",
             "ai-transcription-model-specification-version": "4",
-            "ai-model-id": Self.transcriptionModel,
+            "ai-model-id": Transcription.model,
         ]
-        return await GatewayHTTP.post(Self.transcriptionURL, key: key, headers: headers, body: body, timeout: timeout).flatMap(Transcription.text)
+        return await GatewayHTTP.post(Self.transcriptionURL, key: key, headers: headers, body: body, timeout: timeout)
     }
 
     func rewrite(_ intent: DictationIntent, transcript: String, words: [String]) async -> Result<String, LabelError> {
@@ -62,24 +67,9 @@ struct SpeechGateway: Sendable {
         chunkDuration: Double? = nil,
         timeout: TimeInterval = 180
     ) async -> Result<[TranscriptSegment], LabelError> {
-        let body: Data
-        do {
-            body = try MeetingTranscription.request(
-                audio: audio,
-                mediaType: mediaType,
-                words: words,
-                language: language,
-                diarize: diarize,
-                zeroRetention: Self.zeroRetention
-            )
-        } catch { return .failure(LabelError(message: error.localizedDescription)) }
-        let headers = [
-            "ai-gateway-protocol-version": "0.0.1",
-            "ai-transcription-model-specification-version": "4",
-            "ai-model-id": Self.transcriptionModel,
-        ]
-        return await GatewayHTTP.post(Self.transcriptionURL, key: key, headers: headers, body: body, timeout: timeout)
-            .flatMap { MeetingTranscription.segments(from: $0, chunkOffset: chunkOffset, chunkDuration: chunkDuration) }
+        await speech(audio, mediaType: mediaType, words: words, language: language, diarize: diarize, timeout: timeout)
+            .flatMap { MeetingTranscription.segments(from: $0, chunkOffset: chunkOffset, chunkDuration: chunkDuration,
+                                                     requireSpeakers: diarize) }
     }
 
     /// Structured meeting breakdown (title, TL;DR, decisions, action items, topics, speaker guesses) via the write model.

@@ -40,6 +40,7 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     private let lockWatcher = LockWatcher()
     private var detector = MeetingDetector()
     private var processingMeetingIDs: [String] = []
+    private(set) var reprocessingIDs: Set<String> = []
     private var detectTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var previewStopTask: Task<Void, Never>?
@@ -380,6 +381,16 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
 
     // MARK: Pipeline Queue
 
+    func reprocess(_ id: String) {
+        guard !processingMeetingIDs.contains(id), let record = meetingStore.loadMeeting(id: id),
+              !record.status.resumesAtLaunch, let filename = record.audioFilename,
+              FileManager.default.fileExists(atPath: meetingStore.audioURL(for: id, filename: filename).path)
+        else { return }
+        lastError = nil
+        reprocessingIDs.insert(id)
+        queueProcessing(meetingID: id)
+    }
+
     func queueProcessing(meetingID: String) {
         guard !processingMeetingIDs.contains(meetingID) else { return }
         processingMeetingIDs.append(meetingID)
@@ -387,13 +398,19 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         Task(priority: .background) {
             while let id = processingMeetingIDs.first {
                 await processMeeting(id)
+                reprocessingIDs.remove(id)
                 processingMeetingIDs.removeFirst()
             }
         }
     }
 
     private func processMeeting(_ id: String) async {
+        let fresh = reprocessingIDs.contains(id)
         guard let gateway = SpeechGateway.configured() else {
+            if fresh {
+                lastError = Preferences.currentLanguage("Connect AI in Settings → General.")
+                return
+            }
             if var record = meetingStore.loadMeeting(id: id) {
                 record.status = .failed(stage: "auth", message: Preferences.currentLanguage("Connect AI in Settings → General."))
                 try? meetingStore.saveMeeting(record)
@@ -402,8 +419,15 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
             return
         }
         let pipeline = MeetingPipeline(meetingStore: meetingStore, journalStore: journalStore, gateway: gateway)
-        _ = await pipeline.process(meetingID: id, dictationWords: Preferences.currentMeetingsWords) { [weak self] record in
-            Task { @MainActor in self?.updateMeeting(record) }
+        if fresh {
+            switch await pipeline.process(meetingID: id, dictationWords: Preferences.currentMeetingsWords, reprocess: true) {
+            case .success(let record): updateMeeting(record)
+            case .failure(let error): lastError = error.message
+            }
+        } else {
+            _ = await pipeline.process(meetingID: id, dictationWords: Preferences.currentMeetingsWords) { [weak self] record in
+                Task { @MainActor in self?.updateMeeting(record) }
+            }
         }
         people = meetingStore.loadPeople()
     }

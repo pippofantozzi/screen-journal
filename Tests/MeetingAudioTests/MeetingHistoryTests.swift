@@ -4,6 +4,26 @@ import Testing
 @testable import ScreenJournal
 
 struct MeetingHistoryTests {
+    @Test func freshProcessingLeavesSavedMeetingIntactWhenAudioCannotBeDecoded() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingStore(root: root)
+        var record = MeetingRecord(id: "past", title: "Standup", startedAt: Date(), audioFilename: "audio.m4a", status: .ready)
+        record.speakers = [SpeakerSlot(rawID: "speaker_1", label: "Person 1", displayName: "Ana")]
+        record.segments = [TranscriptSegment(start: 0, end: 2, speakerID: "speaker_1", text: "Hello")]
+        try store.saveMeeting(record)
+        try Data("invalid audio".utf8).write(to: store.audioURL(for: record.id))
+        let original = try Data(contentsOf: store.jsonURL(for: record.id))
+        let pipeline = MeetingPipeline(meetingStore: store, journalStore: JournalStore(root: root), gateway: SpeechGateway(key: ""))
+        let result = await pipeline.process(meetingID: record.id, reprocess: true)
+        guard case .failure = result else {
+            Issue.record("Invalid recording replaced a completed meeting")
+            return
+        }
+        #expect(try Data(contentsOf: store.jsonURL(for: record.id)) == original)
+        #expect(store.loadMeeting(id: record.id)?.status == .ready)
+    }
+
     @Test @MainActor func renameUpdatesOneMeetingAndKeepsSelection() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

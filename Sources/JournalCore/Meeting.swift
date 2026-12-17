@@ -41,7 +41,7 @@ public struct TranscriptChunkKey: Equatable, Sendable {
     }
 
     public var filename: String {
-        "\(track.rawValue)-\(startSample)-\(endSample)-\(language.rawValue).json"
+        "mai-2.5-\(track.rawValue)-\(startSample)-\(endSample)-\(language.rawValue).json"
     }
 }
 

@@ -77,7 +77,6 @@ final class SpeakerEmbedder {
     }
 
     /// Computes a 256-dim L2-normalized voice embedding for a normalized `[-1, 1]` 16 kHz mono slice.
-    /// Returns `nil` for ultra-short segments (`< 0.45s`) or silence.
     private func embed(_ samples: ArraySlice<Float>, model: MLModel) async throws -> [Float]? {
         // Kaldi fbank expects int16 amplitude scaling ([-32768, 32767]).
         var scaled = [Float](repeating: 0, count: samples.count)
@@ -154,7 +153,7 @@ final class SpeakerEmbedder {
         for (idx, seg) in segments.enumerated() {
             var first = max(0, Int(seg.start * Double(rate)))
             var last = min(track.count, Int(seg.end * Double(rate)))
-            guard last - first >= Int(0.45 * Double(rate)) else { continue }
+            guard last - first >= Int(MeetingDiarization.minimumVoiceSeconds * Double(rate)) else { continue }
             if last - first > 10 * rate {
                 first = (first + last) / 2 - 5 * rate
                 last = first + 10 * rate

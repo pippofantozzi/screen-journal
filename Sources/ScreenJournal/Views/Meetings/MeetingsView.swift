@@ -13,6 +13,7 @@ struct MeetingsView: View {
     @State private var editingSpeakerID: String?
     @State private var showPeopleManager = false
     @State private var showSettings = false
+    @State private var pendingReprocessID: String?
     @State private var pendingDeleteID: String?
     @State private var titleDraft = ""
     @State private var showImporter = false
@@ -53,6 +54,18 @@ struct MeetingsView: View {
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
             importMeetings((try? result.get()) ?? [])
+        }
+        .alert(
+            language("Reprocess recording?"),
+            isPresented: Binding(get: { pendingReprocessID != nil }, set: { if !$0 { pendingReprocessID = nil } })
+        ) {
+            Button(language("Reprocess")) {
+                if let id = pendingReprocessID { controller.reprocess(id) }
+                pendingReprocessID = nil
+            }
+            Button(language("Cancel"), role: .cancel) { pendingReprocessID = nil }
+        } message: {
+            Text(language("A new transcript, speaker assignments and notes will replace the current ones only after processing succeeds."))
         }
         .alert(
             language("Delete this meeting?"),
@@ -220,7 +233,11 @@ struct MeetingsView: View {
                         .padding(.bottom, 10)
                 }
 
-                statusBanner(meeting)
+                if controller.reprocessingIDs.contains(meeting.id) {
+                    processingStrip(language("Reprocessing…"))
+                } else {
+                    statusBanner(meeting)
+                }
 
                 Divider()
 
@@ -289,6 +306,11 @@ struct MeetingsView: View {
             Spacer()
 
             HStack(spacing: 6) {
+                if meeting.audioFilename != nil && !meeting.status.resumesAtLaunch {
+                    Button(language("Reprocess")) { pendingReprocessID = meeting.id }
+                        .controlSize(.small)
+                        .disabled(controller.reprocessingIDs.contains(meeting.id))
+                }
                 CopyButton(title: detailTab == .summary ? language("Copy Notes") : language("Copy Transcript")) {
                     detailTab == .summary
                         ? meeting.notesMarkdown(timeZone: .current)
