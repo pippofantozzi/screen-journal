@@ -192,7 +192,7 @@ struct MeetingPipeline: Sendable {
         let ocrContext = loadOCRContext(from: record.startedAt, to: endTime)
         record.ocrSummary = ocrContext.isEmpty ? nil : ocrContext
 
-        // Stage 3: DeepSeek structured breakdown (TL;DR, Decisions, Action Items, Topics, Speaker Guesses).
+        // Stage 3: write model structured breakdown (TL;DR, Decisions, Action Items, Topics, Speaker Guesses).
         record.status = .analyzing
         persist(record)
         meetingStore.clearChunks(meetingID: meetingID)
@@ -214,7 +214,7 @@ struct MeetingPipeline: Sendable {
         }
     }
 
-    /// Re-runs only DeepSeek analysis with current speaker names and an optional custom focus prompt.
+    /// Re-runs only the write model analysis with current speaker names and an optional custom focus prompt.
     func reanalyze(
         meetingID: String,
         customPrompt: String? = nil,

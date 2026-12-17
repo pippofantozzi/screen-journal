@@ -93,7 +93,7 @@ struct MeetingPromptsTests {
         #expect(digest.contains(Secrets.placeholder))
     }
 
-    @Test func deepSeekAnalysisDecoderUnwrapsCodeFenceAndParsesSchema() throws {
+    @Test func analysisDecoderUnwrapsCodeFenceAndParsesSchema() throws {
         let reply = """
         {
           "choices": [

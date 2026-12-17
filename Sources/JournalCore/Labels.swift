@@ -303,10 +303,10 @@ public enum SystemOne {
         let answers: [String: Answer]
     }
 
-    /// Reads text and screenshots, about a second a session. On the graded eval set (`scripts/decision-eval.py`) it got
-    /// 84% of sessions right on all three answers with the screenshot and 74% from text alone; `baseten/bison-1` (31B, three times the price) got 82% and 78%.
+    /// Reads text and screenshots; 32k context. Not yet scored on the graded eval set (`scripts/decision-eval.py`), where
+    /// `baseten/groundhog-1` got 84% of sessions right on all three answers with the screenshot and 74% from text alone.
     /// Changing it re-sorts the recent week: answers from another model are asked again.
-    public static let model = "baseten/groundhog-1"
+    public static let model = "typesafe-ai/jev-1.16.0"
 
     /// Where the state points at the screenshot; the service puts the image there.
     static let screenshotReference = "<<screen>>"

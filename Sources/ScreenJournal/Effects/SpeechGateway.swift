@@ -7,8 +7,8 @@ struct SpeechGateway: Sendable {
     static let chatURL = URL(string: "https://ai-gateway.vercel.sh/v1/chat/completions")!
     /// About 1.4 s for a short clip, steadily; told the language, or left to detect it.
     static let transcriptionModel = "mistral/voxtral-small-transcribe-3"
-    /// Small and fast; routed to the cheapest host serving full weights.
-    static let writeModel = "deepseek/deepseek-v4.1-flash-1214"
+    /// Small and fast, zero retention on every host; routed to the cheapest one serving full weights.
+    static let writeModel = "meta/muse-ember-1.1"
     static let zeroRetention = true
 
     private let key: String

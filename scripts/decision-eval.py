@@ -7,7 +7,7 @@ image removed), reply.json and screen.jpg. Ideals are graded JSONL lines ({"id",
 
     {"name": "with-about",
      "about": "I build AI products…",                 # replaces state.about_the_person
-     "model": "baseten/groundhog-1", 
+     "model": "typesafe-ai/jev-1.16.0",
      "questions": {"work": {"instructions": "…"}},    # any field of any question
      "image": false}                                   # text only, as sessions with something redacted are asked
 
