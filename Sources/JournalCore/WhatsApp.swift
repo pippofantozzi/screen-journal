@@ -7,8 +7,8 @@ public enum WhatsApp {
     /// What opens the export panel. Off until she turns it on: a bare Left ⌘ tap fired on her way to ⌘Space.
     public enum Shortcut: String, CaseIterable, Sendable {
         case off
-        /// ⌃⌥E, beside polish's ⌃⌥P: E for export, from any app.
-        case controlOptionE
+        /// ⇧⌥E from any app. Saved under the name of the chord it had first.
+        case hotKey = "controlOptionE"
         /// Left ⌘ tapped alone, only while WhatsApp is in front.
         case leftCommand
 

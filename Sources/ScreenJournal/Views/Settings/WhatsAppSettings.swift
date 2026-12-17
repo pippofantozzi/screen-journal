@@ -17,7 +17,7 @@ struct WhatsAppSettings: View {
             }
             Picker(language("Export a chat"), selection: $shortcut) {
                 Text(language("Off")).tag(WhatsApp.Shortcut.off)
-                Text(GlobalHotKey.whatsappExport.label).tag(WhatsApp.Shortcut.controlOptionE)
+                Text(GlobalHotKey.whatsappExport.label).tag(WhatsApp.Shortcut.hotKey)
                 Text(language("Left ⌘ in WhatsApp")).tag(WhatsApp.Shortcut.leftCommand)
             }
         }

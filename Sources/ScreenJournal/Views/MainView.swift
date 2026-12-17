@@ -15,6 +15,7 @@ final class MainNavigation {
 struct MainView: View {
     let model: AppModel
     let dictation: DictationController
+    let showAndTell: ShowController
     let awake: AwakeController
     let meetings: MeetingController
     let navigation: MainNavigation
@@ -22,7 +23,7 @@ struct MainView: View {
     @Environment(\.language) private var language
 
     enum Pane: CaseIterable {
-        case meetings, journal, work, dictation, whatsapp, awake, general
+        case meetings, journal, work, dictation, showAndTell, whatsapp, awake, general
 
         static let settings = allCases.filter { $0 != .meetings }
 
@@ -32,6 +33,7 @@ struct MainView: View {
             case .journal: "Journal"
             case .work: "Your Work"
             case .dictation: "Dictation"
+            case .showAndTell: "Show & Tell"
             case .whatsapp: "WhatsApp"
             case .awake: "Keep Awake"
             case .general: "General"
@@ -44,6 +46,7 @@ struct MainView: View {
             case .journal: "camera.aperture"
             case .work: "tag"
             case .dictation: "mic"
+            case .showAndTell: "scribble.variable"
             case .whatsapp: "message"
             case .awake: "cup.and.saucer"
             case .general: "gearshape"
@@ -67,6 +70,7 @@ struct MainView: View {
             case .journal: JournalSettings(model: model)
             case .work: WorkSettings(model: model)
             case .dictation: DictationSettings(dictation: dictation)
+            case .showAndTell: ShowSettings(show: showAndTell)
             case .whatsapp: WhatsAppSettings(dictation: dictation, useShortcut: useWhatsAppShortcut)
             case .awake: AwakeSettings(awake: awake)
             case .general: GeneralSettings(model: model)

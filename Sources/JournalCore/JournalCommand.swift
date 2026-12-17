@@ -74,6 +74,8 @@ public enum JournalCommand: Equatable, Sendable {
     /// Runs a recorded WAV through dictation as if just spoken, and prints the transcript and the text it would type.
     /// With `selection`, as if that text was highlighted.
     case dictate(audio: String, selection: String?, words: [String], language: DictationLanguage)
+    /// Runs a recorded WAV through Show & Tell's transcriber and prints the prompt it would copy, without frames.
+    case show(audio: String, words: [String], language: DictationLanguage)
     /// Zips a WhatsApp chat's last `last` messages with their media into `out` (Downloads when nil);
     /// `chat` nil means the chat open in the WhatsApp Mac app.
     case whatsapp(chat: String?, last: Int, out: String?)
@@ -95,7 +97,7 @@ public enum JournalCommand: Equatable, Sendable {
         public let message: String
     }
 
-    static let names: Set<String> = ["forget", "tidy", "rebuild", "label", "cases", "dictate", "whatsapp", "polish", "awake", "meetings"]
+    static let names: Set<String> = ["forget", "tidy", "rebuild", "label", "cases", "dictate", "show", "whatsapp", "polish", "awake", "meetings"]
 
     static let usage = """
     Usage:
@@ -106,6 +108,7 @@ public enum JournalCommand: Equatable, Sendable {
       ScreenJournal label [--day 2026-10-21 | --days 7] [--again] [--titles-only] [--apply]
       ScreenJournal cases --out <folder> [--day 2026-10-21] [--apply]
       ScreenJournal dictate --audio <file.wav> [--selection <text>] [--word <name> …] [--language portuguese|english|automatic]
+      ScreenJournal show --audio <file.wav> [--word <name> …] [--language portuguese|english|automatic]
       ScreenJournal whatsapp [--chat <name>] [--last 200] [--out <folder>]
       ScreenJournal polish --text <message> [--word <name> …]
       ScreenJournal awake <start|extend|stop|status|nudge|backstop>
@@ -122,6 +125,7 @@ public enum JournalCommand: Equatable, Sendable {
         case "label": label(&options)
         case "cases": cases(&options)
         case "dictate": dictate(&options)
+        case "show": show(&options)
         case "whatsapp": whatsapp(&options)
         case "polish": polish(&options)
         case "meetings": meetings(&options)
@@ -183,6 +187,15 @@ public enum JournalCommand: Equatable, Sendable {
             return fail("--language is portuguese, english or automatic.")
         }
         return .success(.dictate(audio: audio, selection: selection, words: words, language: language))
+    }
+
+    private static func show(_ options: inout Options) -> Result<JournalCommand, Usage> {
+        let words = options.takeAll("--word"), spoken = options.take("--language")
+        guard let audio = options.take("--audio"), !audio.isEmpty else { return fail("show needs --audio with a WAV file.") }
+        guard let language = spoken.map(DictationLanguage.init(rawValue:)) ?? .default else {
+            return fail("--language is portuguese, english or automatic.")
+        }
+        return .success(.show(audio: audio, words: words, language: language))
     }
 
     private static func polish(_ options: inout Options) -> Result<JournalCommand, Usage> {

@@ -21,6 +21,9 @@ struct JournalCLI {
         if case let .whatsapp(chat, last, out) = command {
             return whatsapp(chat: chat, last: last, out: out.map { URL(filePath: $0) } ?? WhatsAppArchive.downloads)
         }
+        if case let .show(audio, words, language) = command {
+            return show(audio: URL(filePath: audio), words: words, language: language)
+        }
         if case let .polish(text, words) = command {
             return polish(text, words: words)
         }
@@ -40,7 +43,7 @@ struct JournalCLI {
         case .rebuild: return withAppQuit { rebuild() }
         case let .label(days, again, titlesOnly, apply): return label(days, again: again, titlesOnly: titlesOnly, apply: apply)
         case let .cases(day, out, apply): return cases(day: day, out: URL(filePath: out), apply: apply)
-        case .dictate, .whatsapp, .polish, .awake, .meetings: return 0
+        case .dictate, .show, .whatsapp, .polish, .awake, .meetings: return 0
         }
     }
 
@@ -506,6 +509,28 @@ struct JournalCLI {
             return 0
         case .failure(let error):
             return failed(message: error.message)
+        }
+    }
+
+    // MARK: show
+
+    /// The same requests a Show & Tell sends for its narration; nothing is copied.
+    private func show(audio: URL, words: [String], language: DictationLanguage) -> Int32 {
+        guard let wav = try? Data(contentsOf: audio) else {
+            print("Can't read \(audio.path).")
+            return 1
+        }
+        guard let gateway = SpeechGateway.configured() else {
+            print("No AI Gateway key: save one in Settings → General, or set \(GatewayKey.envName).")
+            return 1
+        }
+        switch blocking({ await ShowNarration.sentences(of: wav, words: words, language: language, through: gateway) }) {
+        case .success(let sentences):
+            let seconds = Double(WAV.samples(of: wav).count) / Double(Microphone.sampleRate)
+            let record = Show.Record(id: "", startedAt: Date(), duration: seconds, app: nil, window: nil, place: nil, frames: [], narration: sentences)
+            print(Show.prompt(record, folder: ""))
+            return 0
+        case .failure(let error): return failed(message: error.message)
         }
     }
 

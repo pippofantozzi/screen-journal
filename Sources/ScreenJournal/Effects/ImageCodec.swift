@@ -21,7 +21,16 @@ enum ImageCodec {
 
     /// HEIC, long side capped so a week stays a few GB.
     static func writeHEIC(_ image: CGImage, to url: URL, maxPixelSize: Int = 1600, quality: Double = 0.5) throws {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.heic.identifier as CFString, 1, nil)
+        try write(image, to: url, as: .heic, maxPixelSize: maxPixelSize, quality: quality)
+    }
+
+    /// A Show & Tell frame as JPEG, which every agent opens; long side capped near what they look at anyway.
+    static func writeJPEG(_ image: CGImage, to url: URL, maxPixelSize: Int = 2000, quality: Double = 0.85) throws {
+        try write(image, to: url, as: .jpeg, maxPixelSize: maxPixelSize, quality: quality)
+    }
+
+    private static func write(_ image: CGImage, to url: URL, as type: UTType, maxPixelSize: Int, quality: Double) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
         else { throw CocoaError(.fileWriteUnknown) }
         let longSide = max(image.width, image.height)
         let scaled = longSide > maxPixelSize ? resized(image, by: Double(maxPixelSize) / Double(longSide)) : image
