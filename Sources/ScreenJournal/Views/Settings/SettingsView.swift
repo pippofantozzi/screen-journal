@@ -8,10 +8,11 @@ final class SettingsNavigation {
     var pane: SettingsView.Pane = .journal
 }
 
-/// One window, a pane per thing she might come to change: the journal, meetings, keeping awake, dictation, and what they share.
+/// One window, a pane per thing she might come to change: the journal, meetings, keeping awake, dictation, Show & Tell, and what they share.
 struct SettingsView: View {
     let model: AppModel
     let dictation: DictationController
+    let showAndTell: ShowController
     let awake: AwakeController
     let meetings: MeetingController
     let navigation: SettingsNavigation
@@ -21,7 +22,7 @@ struct SettingsView: View {
     @Environment(\.language) private var language
 
     enum Pane: CaseIterable {
-        case journal, meetings, awake, dictation, general
+        case journal, meetings, awake, dictation, showAndTell, general
 
         var title: String {
             switch self {
@@ -29,6 +30,7 @@ struct SettingsView: View {
             case .meetings: "Meetings"
             case .awake: "Keep Awake"
             case .dictation: "Dictation"
+            case .showAndTell: "Show & Tell"
             case .general: "General"
             }
         }
@@ -39,6 +41,7 @@ struct SettingsView: View {
             case .meetings: "waveform.and.mic"
             case .awake: "eye"
             case .dictation: "mic"
+            case .showAndTell: "scribble.variable"
             case .general: "gearshape"
             }
         }
@@ -57,6 +60,7 @@ struct SettingsView: View {
             case .meetings: MeetingsView(controller: meetings)
             case .awake: AwakeSettings(awake: awake)
             case .dictation: DictationSettings(dictation: dictation, useWhatsAppShortcut: useWhatsAppShortcut)
+            case .showAndTell: ShowSettings(show: showAndTell)
             case .general: GeneralSettings(model: model, showGuide: showGuide)
             }
         }

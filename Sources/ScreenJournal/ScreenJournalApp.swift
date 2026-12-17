@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.startNoteShortcut()
         windows.useWhatsAppShortcut(Preferences.currentWhatsAppShortcut)
         windows.startDictation()
+        windows.startShowAndTell()
         windows.startAwake()
         windows.startMeetings()
         if model.isOnboarded {
@@ -69,6 +70,7 @@ final class WindowPresenter {
     private var whatsappTap: KeyWatcher?
     private var waitForWhatsAppTrust: Task<Void, Never>?
     let dictation = DictationController()
+    let showAndTell = ShowController()
     let awake = AwakeController()
     let meetings: MeetingController
     let settingsNavigation = SettingsNavigation()
@@ -106,6 +108,7 @@ final class WindowPresenter {
             SettingsView(
                 model: self.model,
                 dictation: self.dictation,
+                showAndTell: self.showAndTell,
                 awake: self.awake,
                 meetings: self.meetings,
                 navigation: self.settingsNavigation,
@@ -140,14 +143,14 @@ final class WindowPresenter {
 
     var noteShortcutWorks: Bool { noteShortcut != nil }
 
-    /// Off, ⌃⌥E from any app, or a bare Left ⌘ tap while WhatsApp is in front; the menu item works either way.
+    /// Off, ⇧⌥E from any app, or a bare Left ⌘ tap while WhatsApp is in front; the menu item works either way.
     func useWhatsAppShortcut(_ shortcut: WhatsApp.Shortcut) {
         whatsappHotKey = nil
         whatsappTap = nil
         waitForWhatsAppTrust?.cancel()
         switch shortcut {
         case .off: break
-        case .controlOptionE:
+        case .hotKey:
             let key = GlobalHotKey.whatsappExport
             whatsappHotKey = GlobalHotKey(keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.showWhatsAppExport() }
         case .leftCommand: startWhatsAppTap()
@@ -177,6 +180,13 @@ final class WindowPresenter {
         dictation.startPolishShortcut()
     }
 
+    /// Dictation and Show & Tell share the microphone, one at a time.
+    func startShowAndTell() {
+        showAndTell.isDictating = { [weak self] in self?.dictation.isRecording == true }
+        dictation.isMicrophoneBusy = { [weak self] in self?.showAndTell.isRecording == true }
+        showAndTell.startShortcut()
+    }
+
     func startAwake() {
         awake.start()
     }
@@ -187,7 +197,7 @@ final class WindowPresenter {
 
     func startMeetings() {
         meetings.start(
-            isDictating: { [weak self] in self?.dictation.isRecording == true },
+            isDictating: { [weak self] in self?.dictation.isRecording == true || self?.showAndTell.isRecording == true },
             onOpenMeetings: { [weak self] in self?.showMeetings() }
         )
     }

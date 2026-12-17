@@ -25,7 +25,7 @@ final class DictationController {
     /// Warning window before the automatic stop.
     static let warningLead: TimeInterval = 30
     /// Longer recordings go to the transcriber as pieces this long, all at once, so none is too big to send.
-    static let piece: TimeInterval = 3 * 60
+    nonisolated static let piece: TimeInterval = 3 * 60
     /// Shorter is a slip of the finger: nothing is sent.
     static let shortest: TimeInterval = 0.4
     private static let recentLimit = 5
@@ -60,7 +60,11 @@ final class DictationController {
     @ObservationIgnored private var clock: Task<Void, Never>?
     @ObservationIgnored private var clearNotice: Task<Void, Never>?
     @ObservationIgnored private var listeningSince = Date.distantPast
-    @ObservationIgnored private lazy var pill = DictationPillPanel(controller: self)
+    @ObservationIgnored private lazy var pill = PillPanel(
+        takesClicks: { [unowned self] in isRecording }, content: DictationPill(controller: self)
+    )
+    /// True while something else holds the microphone, such as a Show & Tell.
+    @ObservationIgnored var isMicrophoneBusy: () -> Bool = { false }
 
     /// Watches for the chosen key, or stops watching. Without the Accessibility grant, waits for it and starts then.
     func use(_ key: DictationKey) {
@@ -174,6 +178,7 @@ final class DictationController {
 
     /// Recording starts at once, so the first words aren't lost; the selection is read meanwhile.
     private func start() async {
+        guard !isMicrophoneBusy() else { return }
         guard SpeechGateway.configured() != nil else { return notice(language("Connect AI in Settings → General.")) }
         if !Microphone.wasAsked { _ = await Microphone.requestAccess() }
         guard Microphone.isAllowed else { return notice(language("Allow the microphone in Settings → Dictation.")) }
@@ -366,8 +371,6 @@ final class DictationController {
     }
 
     private func reason(_ error: LabelError, otherwise: String = "Couldn't transcribe. Try again.") -> String {
-        if error.message.hasPrefix("401") || error.message.hasPrefix("403") { return language("The gateway refused the AI key.") }
-        if error.message.hasPrefix("No reply.") { return language("No internet connection.") }
-        return language(otherwise)
+        error.reason(in: language, otherwise: otherwise)
     }
 }

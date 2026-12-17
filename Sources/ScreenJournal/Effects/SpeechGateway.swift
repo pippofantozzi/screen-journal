@@ -109,3 +109,12 @@ struct SpeechGateway: Sendable {
         await GatewayHTTP.post(Self.chatURL, key: key, body: body, timeout: 90).flatMap(Rewrite.text)
     }
 }
+
+extension LabelError {
+    /// What to tell her after a failed request: the key, the connection, or `otherwise`.
+    func reason(in language: Language, otherwise: String = "Couldn't transcribe. Try again.") -> String {
+        if message.hasPrefix("401") || message.hasPrefix("403") { return language("The gateway refused the AI key.") }
+        if message.hasPrefix("No reply.") { return language("No internet connection.") }
+        return language(otherwise)
+    }
+}

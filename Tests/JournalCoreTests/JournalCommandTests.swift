@@ -59,6 +59,13 @@ struct JournalCommandTests {
         }
     }
 
+    @Test func showsARecordingsNarration() {
+        #expect(launch("show", "--audio", "a.wav", "--language", "english", "--word", "Forgia")
+            == .command(.show(audio: "a.wav", words: ["Forgia"], language: .english), root: nil))
+        guard case .invalid(let message) = launch("show") else { Issue.record("started"); return }
+        #expect(message.hasPrefix("show needs --audio with a WAV file."))
+    }
+
     @Test func dictatesARecordingWithItsSelectionAndWords() {
         #expect(launch("dictate", "--audio", "a.wav", "--word", "Forgia", "--selection", "Dear Ana", "--word", "Notion")
             == .command(.dictate(audio: "a.wav", selection: "Dear Ana", words: ["Forgia", "Notion"], language: .portuguese), root: nil))

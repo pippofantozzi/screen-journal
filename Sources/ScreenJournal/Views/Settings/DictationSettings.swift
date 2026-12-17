@@ -26,20 +26,20 @@ struct DictationSettings: View {
                 }
                 if key != .off {
                     needs
-                    LabeledContent(language("Write")) { steps(.key, .action(language("speak")), .key) }
-                    LabeledContent(language("Edit")) { steps(.action(language("highlight")), .key, .action(language("say how")), .key) }
-                    LabeledContent(language("Pause")) { steps(.action(language("speak")), .action(language("double-tap Right %@", key.symbol))) }
-                    LabeledContent(language("Cancel")) { steps(.action(language("speak")), .cap("esc")) }
+                    LabeledContent(language("Write")) { Recipe(keycap, .action(language("speak")), keycap) }
+                    LabeledContent(language("Edit")) { Recipe(.action(language("highlight")), keycap, .action(language("say how")), keycap) }
+                    LabeledContent(language("Pause")) { Recipe(.action(language("speak")), .action(language("double-tap Right %@", key.symbol))) }
+                    LabeledContent(language("Cancel")) { Recipe(.action(language("speak")), .cap("esc")) }
                 }
             }
 
             Section {
                 if dictation.polishShortcutWorks {
-                    LabeledContent(language("Polish for WhatsApp")) { steps(.action(language("highlight")), .cap(GlobalHotKey.polish.label)) }
+                    LabeledContent(language("Polish for WhatsApp")) { Recipe(.action(language("highlight")), .cap(GlobalHotKey.polish.label)) }
                 }
                 Picker(language("Export WhatsApp chat"), selection: $whatsappShortcut) {
                     Text(language("Off")).tag(WhatsApp.Shortcut.off)
-                    Text(GlobalHotKey.whatsappExport.label).tag(WhatsApp.Shortcut.controlOptionE)
+                    Text(GlobalHotKey.whatsappExport.label).tag(WhatsApp.Shortcut.hotKey)
                     Text(language("Left ⌘ in WhatsApp")).tag(WhatsApp.Shortcut.leftCommand)
                 }
             }
@@ -107,34 +107,7 @@ struct DictationSettings: View {
         }
     }
 
-    private enum Step: Hashable {
-        case key
-        case cap(String)
-        case action(String)
-    }
-
-    /// The recipe as she'd do it: the key as a keycap, what she does between taps.
-    private func steps(_ steps: Step...) -> some View {
-        HStack(spacing: 6) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                if index > 0 { Image(systemName: "arrow.right").font(.caption).foregroundStyle(.tertiary) }
-                switch step {
-                case .key: cap(language("Right %@", key.symbol))
-                case .cap(let name): cap(name)
-                case .action(let words):
-                    Text(words).foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    private func cap(_ name: String) -> some View {
-        Text(name)
-            .font(.callout.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.secondary.opacity(0.5)))
-    }
+    private var keycap: Recipe.Step { .cap(language("Right %@", key.symbol)) }
 
     private func chip(_ word: String) -> some View {
         HStack(spacing: 4) {

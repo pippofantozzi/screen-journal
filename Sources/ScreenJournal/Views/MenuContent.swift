@@ -47,6 +47,8 @@ struct MenuContent: View {
         Divider()
         meetingSection
         Divider()
+        showSection
+        Divider()
         awakeSection
         Divider()
         Button(language("Settings…")) { windows.showSettings() }
@@ -91,6 +93,16 @@ struct MenuContent: View {
             }
         }
         Button(language("Meetings…")) { windows.showMeetings() }
+    }
+
+    @ViewBuilder
+    private var showSection: some View {
+        let show = windows.showAndTell
+        if show.isRecording {
+            Button(language("Finish Show & Tell")) { show.toggle() }
+        } else {
+            Button(language("Show & Tell")) { show.toggle() }
+        }
     }
 
     @ViewBuilder
