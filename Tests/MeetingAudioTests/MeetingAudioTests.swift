@@ -33,4 +33,29 @@ struct MeetingAudioTests {
         #expect(abs(reopened.sampleCount - 32_000) < 1024)
         #expect(try reopened.track(.monoMix).read(0..<16_000).count == 16_000)
     }
+
+    @Test func importingCopiesTheRecordingInAndLeavesNothingWhenItHoldsNoAudio() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = MeetingStore(root: root)
+
+        let recording = root.appending(path: "call.caf")
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_000))
+        buffer.frameLength = buffer.frameCapacity
+        try AVAudioFile(forWriting: recording, settings: format.settings).write(from: buffer)
+        let duration = try await store.importAudio(from: recording, meetingID: "m1", filename: "audio.caf").get()
+        #expect(abs(duration - 2) < 0.1)
+        #expect(FileManager.default.fileExists(atPath: store.audioURL(for: "m1", filename: "audio.caf").path))
+        #expect(FileManager.default.fileExists(atPath: recording.path))
+
+        let notAudio = root.appending(path: "notes.txt")
+        try Data("hello".utf8).write(to: notAudio)
+        guard case .failure = await store.importAudio(from: notAudio, meetingID: "m2", filename: "audio.txt") else {
+            Issue.record("A file without audio was imported.")
+            return
+        }
+        #expect(!FileManager.default.fileExists(atPath: store.meetingDir("m2").path))
+    }
 }

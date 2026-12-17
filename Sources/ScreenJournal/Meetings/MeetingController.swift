@@ -328,6 +328,33 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         }
     }
 
+    /// A recording made elsewhere (a voice memo, a call exported from another app) goes through the same pipeline.
+    func importMeeting(from file: URL) async {
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        lastError = nil
+        let recordedAt = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+        let id = meetingStore.uniqueFolderID(startedAt: recordedAt, appName: nil, title: MeetingRecord.importedTitle(file))
+        let filename = MeetingRecord.importedAudioFilename(file)
+        switch await meetingStore.importAudio(from: file, meetingID: id, filename: filename) {
+        case .success(let duration):
+            let record = MeetingRecord.imported(
+                id: id, file: file, recordedAt: recordedAt, durationSeconds: duration,
+                language: Preferences.currentMeetingsLanguage
+            )
+            do { try meetingStore.saveMeeting(record) } catch {
+                try? meetingStore.deleteMeeting(id: id)
+                lastError = error.localizedDescription
+                return
+            }
+            reload()
+            selectedMeetingID = id
+            queueProcessing(meetingID: id)
+        case .failure(let error):
+            lastError = error.message
+        }
+    }
+
     /// Called synchronously on `applicationWillTerminate` so active audio is finalized cleanly on disk.
     func stopSyncForQuit() {
         detectTask?.cancel()

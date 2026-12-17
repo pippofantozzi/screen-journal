@@ -619,3 +619,31 @@ public struct MeetingRecord: Codable, Equatable, Identifiable, Sendable {
         return try encoder.encode(self)
     }
 }
+
+extension MeetingRecord {
+    /// A recording made elsewhere: one mixed track named after its file, waiting to be transcribed like a finished recording.
+    public static func imported(id: String, file: URL, recordedAt: Date, durationSeconds: Double, language: DictationLanguage) -> MeetingRecord {
+        MeetingRecord(
+            id: id,
+            title: importedTitle(file),
+            startedAt: recordedAt,
+            endedAt: recordedAt.addingTimeInterval(durationSeconds),
+            durationSeconds: durationSeconds,
+            language: language,
+            audioFilename: importedAudioFilename(file),
+            isStereoDualTrack: false,
+            status: .pendingTranscription
+        )
+    }
+
+    public static func importedTitle(_ file: URL) -> String {
+        let name = file.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Meeting" : name
+    }
+
+    /// Keeps the extension: AVFoundation reads the container from it.
+    public static func importedAudioFilename(_ file: URL) -> String {
+        let ext = file.pathExtension.lowercased()
+        return ext.isEmpty ? "audio" : "audio.\(ext)"
+    }
+}

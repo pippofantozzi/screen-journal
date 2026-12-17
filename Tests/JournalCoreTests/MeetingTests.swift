@@ -109,4 +109,19 @@ struct MeetingTests {
         #expect(updated.speaker(for: "speaker_2")?.suggestedPersonID == nil)
         #expect(updated.speaker(for: "speaker_2")?.suggestedName == "Gabi Moraes")
     }
+
+    @Test func anImportedRecordingIsOneMixedTrackNamedAfterItsFileAndWaitsToBeTranscribed() {
+        let recordedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        let record = MeetingRecord.imported(
+            id: "m1", file: URL(fileURLWithPath: "/tmp/Weekly sync.MP3"),
+            recordedAt: recordedAt, durationSeconds: 90, language: .english
+        )
+        #expect(record.title == "Weekly sync")
+        #expect(record.audioFilename == "audio.mp3")
+        #expect(!record.isStereoDualTrack)
+        #expect(record.status == .pendingTranscription)
+        #expect(record.status.resumesAtLaunch)
+        #expect(record.endedAt == recordedAt.addingTimeInterval(90))
+        #expect(record.language == .english)
+    }
 }

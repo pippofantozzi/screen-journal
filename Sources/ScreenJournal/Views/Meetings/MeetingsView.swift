@@ -1,6 +1,7 @@
 import AppKit
 import JournalCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Master-detail Meetings workspace inside Screen Journal Settings: record, browse, play, name speakers, and export notes.
 struct MeetingsView: View {
@@ -18,6 +19,7 @@ struct MeetingsView: View {
     @State private var pendingDeleteID: String?
     @State private var titleDraft = ""
     @State private var copiedBadge = false
+    @State private var showImporter = false
 
     @AppStorage(Preferences.meetingsAutoDetect) private var autoDetect = true
     @AppStorage(Preferences.meetingsLanguage) private var meetingLanguageRaw = DictationLanguage.automatic.rawValue
@@ -54,6 +56,10 @@ struct MeetingsView: View {
             detailColumn
                 .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
         }
+        .dropDestination(for: URL.self) { files, _ in
+            importMeetings(files)
+            return !files.isEmpty
+        }
         .sheet(isPresented: $showPeopleManager) {
             Localized { PeopleManagerSheet(controller: controller) }
         }
@@ -72,6 +78,12 @@ struct MeetingsView: View {
     }
 
     // MARK: Left Column
+
+    private func importMeetings(_ files: [URL]) {
+        Task {
+            for file in files { await controller.importMeeting(from: file) }
+        }
+    }
 
     private var sidebarColumn: some View {
         VStack(spacing: 0) {
@@ -105,7 +117,7 @@ struct MeetingsView: View {
                         .foregroundStyle(.secondary)
                     Text(language("No meetings yet"))
                         .font(.callout.weight(.medium))
-                    Text(language("Start a call in Meet, Zoom, Teams or FaceTime, or click Record Meeting to capture one manually."))
+                    Text(language("Start a call in Meet, Zoom, Teams or FaceTime, click Record Meeting, or drop a recording here."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -158,6 +170,17 @@ struct MeetingsView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+                }
+
+                Button {
+                    showImporter = true
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .help(language("Import Meeting…"))
+                .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
+                    importMeetings((try? result.get()) ?? [])
                 }
 
                 Button {
@@ -395,7 +418,7 @@ struct MeetingsView: View {
             ContentUnavailableView(
                 language("No meetings yet"),
                 systemImage: "waveform.and.mic",
-                description: Text(language("Start a call in Meet, Zoom, Teams or FaceTime, or click Record Meeting to capture one manually."))
+                description: Text(language("Start a call in Meet, Zoom, Teams or FaceTime, click Record Meeting, or drop a recording here."))
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

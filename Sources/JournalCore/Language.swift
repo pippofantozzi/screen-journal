@@ -417,6 +417,7 @@ public enum Language: String, CaseIterable, Sendable {
         "Meetings": "Reuniões",
         "Meetings…": "Reuniões…",
         "Record Meeting": "Gravar reunião",
+        "Import Meeting…": "Importar reunião…",
         "Stop Recording · %@": "Parar gravação · %@",
         "%@ · Resume": "%@ · Retomar",
         "Looks like you're in a meeting in %@. Record it?": "Parece que você está em uma reunião no %@. Gravar?",
@@ -429,8 +430,8 @@ public enum Language: String, CaseIterable, Sendable {
         "Search meetings…": "Buscar reuniões…",
         "All people": "Todas as pessoas",
         "No meetings yet": "Nenhuma reunião ainda",
-        "Start a call in Meet, Zoom, Teams or FaceTime, or click Record Meeting to capture one manually.":
-            "Entre em uma chamada no Meet, Zoom, Teams ou FaceTime, ou clique em Gravar reunião para começar manualmente.",
+        "Start a call in Meet, Zoom, Teams or FaceTime, click Record Meeting, or drop a recording here.":
+            "Entre em uma chamada no Meet, Zoom, Teams ou FaceTime, clique em Gravar reunião ou solte uma gravação aqui.",
         "Summary": "Resumo",
         "Transcript": "Transcrição",
         "Speakers": "Participantes",

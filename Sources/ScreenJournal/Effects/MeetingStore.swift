@@ -134,6 +134,20 @@ struct MeetingStore: Sendable {
         try? FileManager.default.removeItem(at: chunksDir(for: meetingID))
     }
 
+    /// Copies a recording into a new meeting folder and returns its length; nothing is left behind if it has no audio.
+    func importAudio(from source: URL, meetingID: String, filename: String) async -> Result<TimeInterval, LabelError> {
+        let destination = audioURL(for: meetingID, filename: filename)
+        do {
+            try FileManager.default.createDirectory(at: meetingDir(meetingID), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: source, to: destination)
+            let audio = try await MeetingAudio.open(destination)
+            return .success(Double(audio.sampleCount) / Double(MeetingAudio.rate))
+        } catch {
+            try? deleteMeeting(id: meetingID)
+            return .failure((error as? LabelError) ?? LabelError(message: error.localizedDescription))
+        }
+    }
+
     func deleteMeeting(id: String) throws {
         let dir = meetingDir(id)
         if FileManager.default.fileExists(atPath: dir.path) {
