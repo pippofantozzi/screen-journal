@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.18.0</title>
+      <description><![CDATA[Show & Tell: press ⇧⌥R, talk and mark the screen (hold ⇧ to draw or pin), press again and a prompt with your words and frames is on the clipboard. One window for everything: meetings on top, a pane per setting. Polish is now ⇧⌥P and WhatsApp export ⇧⌥E.]]></description>
+      <pubDate>Thu, 17 Dec 2026 16:16:17 -0300</pubDate>
+      <sparkle:version>85</sparkle:version>
+      <sparkle:shortVersionString>0.18.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.18.0/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="HBmvoePbACQLSoWd2fZVnDx5sT0zRgfHE/bOVlms9HDOmfP5b+reXrqniE1F1N8wteUFQ2a2Dz/Wtpv8HuIUCQ==" length="18956865"/>
+    </item>
+    <item>
       <title>0.17.0</title>
       <description><![CDATA[Import a recorded meeting into Meetings; labels move to Jev 1.16.0 and writing to Muse Ember 1.1.]]></description>
       <pubDate>Thu, 17 Dec 2026 15:35:48 -0300</pubDate>
