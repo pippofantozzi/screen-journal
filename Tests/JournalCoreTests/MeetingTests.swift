@@ -124,4 +124,17 @@ struct MeetingTests {
         #expect(record.endedAt == recordedAt.addingTimeInterval(90))
         #expect(record.language == .english)
     }
+
+    @Test func samplesASpeakersLongestTurnsInOrder() {
+        var record = MeetingRecord(id: "m1", title: "Call", startedAt: Date(timeIntervalSince1970: 0))
+        record.segments = [
+            TranscriptSegment(start: 0, end: 1, speakerID: "speaker_1", text: "Oi"),
+            TranscriptSegment(start: 1, end: 30, speakerID: "speaker_2", text: "Outra voz"),
+            TranscriptSegment(start: 30, end: 33, speakerID: "speaker_1", text: "Curta"),
+            TranscriptSegment(start: 40, end: 60, speakerID: "speaker_1", text: "Longa"),
+            TranscriptSegment(start: 70, end: 74, speakerID: "speaker_1", text: "Média"),
+        ]
+        #expect(record.voiceSamples(of: "speaker_1") == [30...33, 40...45, 70...74])
+        #expect(record.voiceSamples(of: "speaker_9").isEmpty)
+    }
 }

@@ -644,3 +644,15 @@ extension MeetingRecord {
         return ext.isEmpty ? "audio" : "audio.\(ext)"
     }
 }
+
+extension MeetingRecord {
+    /// Where to listen to tell a speaker's voice: their longest turns, the opening seconds of each, in the order they were said.
+    public func voiceSamples(of speakerID: String, count: Int = 3, seconds: Double = 5) -> [ClosedRange<Double>] {
+        segments
+            .filter { $0.speakerID == speakerID && $0.end > $0.start }
+            .sorted { $0.end - $0.start > $1.end - $1.start }
+            .prefix(count)
+            .sorted { $0.start < $1.start }
+            .map { $0.start...min($0.end, $0.start + seconds) }
+    }
+}

@@ -103,7 +103,13 @@ struct SpeakerPickerPopover: View {
         }
         .padding(12)
         .frame(width: 280)
-        .onAppear { searchFocused = true }
+        .onAppear {
+            searchFocused = true
+            controller.playVoiceSamples(meeting: meeting, slot: slot)
+        }
+        .onDisappear {
+            if controller.previewingSpeakerID == slot.rawID { controller.stopPreview() }
+        }
     }
 
     private var headerRow: some View {
@@ -121,7 +127,7 @@ struct SpeakerPickerPopover: View {
             if meeting.audioFilename != nil {
                 let isPreviewing = controller.previewingSpeakerID == slot.rawID
                 Button {
-                    controller.toggleSpeakerPreview(meeting: meeting, slot: slot)
+                    controller.toggleVoiceSamples(meeting: meeting, slot: slot)
                 } label: {
                     Image(systemName: isPreviewing ? "stop.circle.fill" : "play.circle.fill")
                         .font(.title3)

@@ -617,32 +617,38 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         playbackDuration = 0
     }
 
-    /// Plays a 4-second snippet of a speaker from the meeting audio so the user can recognize their voice instantly.
-    func toggleSpeakerPreview(meeting: MeetingRecord, slot: SpeakerSlot) {
+    /// Plays a speaker's voice samples back to back, so she can tell who it is before naming them.
+    func toggleVoiceSamples(meeting: MeetingRecord, slot: SpeakerSlot) {
         if previewingSpeakerID == slot.rawID {
             stopPreview()
-            return
+        } else {
+            playVoiceSamples(meeting: meeting, slot: slot)
         }
+    }
+
+    func playVoiceSamples(meeting: MeetingRecord, slot: SpeakerSlot) {
         stopPreview()
+        let samples = meeting.voiceSamples(of: slot.rawID)
+        guard let filename = meeting.audioFilename, !samples.isEmpty,
+              let samplePlayer = try? AVAudioPlayer(contentsOf: meetingStore.audioURL(for: meeting.id, filename: filename))
+        else { return }
         if isPlaying {
             player?.pause()
             isPlaying = false
         }
-
-        guard let filename = meeting.audioFilename else { return }
-        let url = meetingStore.audioURL(for: meeting.id, filename: filename)
-        guard let start = slot.previewStart ?? meeting.segments.first(where: { $0.speakerID == slot.rawID })?.start,
-              let newPreview = try? AVAudioPlayer(contentsOf: url)
-        else { return }
-        let span = max(1.5, min(4.5, (slot.previewEnd ?? (start + 4.0)) - start))
-        newPreview.currentTime = max(0, min(start, newPreview.duration - 0.5))
-        newPreview.play()
-        previewPlayer = newPreview
+        previewPlayer = samplePlayer
         previewingSpeakerID = slot.rawID
 
         previewStopTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(span))
-            guard !Task.isCancelled else { return }
+            for sample in samples {
+                samplePlayer.currentTime = min(sample.lowerBound, max(0, samplePlayer.duration - 0.5))
+                samplePlayer.play()
+                try? await Task.sleep(for: .seconds(sample.upperBound - sample.lowerBound))
+                guard !Task.isCancelled else { return }
+                samplePlayer.pause()
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+            }
             self?.stopPreview()
         }
     }
