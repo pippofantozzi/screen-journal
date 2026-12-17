@@ -3,31 +3,19 @@ import JournalCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Master-detail Meetings workspace inside Screen Journal Settings: record, browse, play, name speakers, and export notes.
+/// Her meetings: record, browse, play, name speakers, and copy the notes.
 struct MeetingsView: View {
     let controller: MeetingController
     @Environment(\.language) private var language
 
     @State private var search = ""
-    @State private var personFilterID: UUID?
     @State private var detailTab: DetailTab = .summary
     @State private var editingSpeakerID: String?
     @State private var showPeopleManager = false
-    @State private var showSettingsPopover = false
-    @State private var showReanalyzePopover = false
-    @State private var customFocusPrompt = ""
+    @State private var showSettings = false
     @State private var pendingDeleteID: String?
     @State private var titleDraft = ""
-    @State private var copiedBadge = false
     @State private var showImporter = false
-
-    @AppStorage(Preferences.meetingsAutoDetect) private var autoDetect = true
-    @AppStorage(Preferences.meetingsLanguage) private var meetingLanguageRaw = DictationLanguage.automatic.rawValue
-    @AppStorage(Preferences.meetingsMicrophone) private var meetingMicrophoneUID = ""
-    @AppStorage(Preferences.meetingsAudioRetentionDays) private var audioRetentionDays = 30
-    @State private var meetingWords = Preferences.currentMeetingsWords
-    @State private var wordDraft = ""
-    @State private var audioInputs = AudioInputs.available()
 
     enum DetailTab: String, CaseIterable {
         case summary, transcript
@@ -35,9 +23,6 @@ struct MeetingsView: View {
 
     private var filteredMeetings: [MeetingRecord] {
         controller.meetings.filter { meeting in
-            if let personFilterID {
-                guard meeting.speakers.contains(where: { $0.personID == personFilterID }) else { return false }
-            }
             let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { return true }
             let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
@@ -62,6 +47,12 @@ struct MeetingsView: View {
         }
         .sheet(isPresented: $showPeopleManager) {
             Localized { PeopleManagerSheet(controller: controller) }
+        }
+        .sheet(isPresented: $showSettings) {
+            Localized { MeetingSettingsSheet(controller: controller) }
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
+            importMeetings((try? result.get()) ?? [])
         }
         .alert(
             language("Delete this meeting?"),
@@ -90,50 +81,21 @@ struct MeetingsView: View {
             recordingControlsBar
                 .padding(10)
 
-            VStack(spacing: 6) {
-                TextField(language("Search meetings…"), text: $search)
-                    .textFieldStyle(.roundedBorder)
-
-                if !controller.people.people.isEmpty {
-                    Picker(language("People"), selection: $personFilterID) {
-                        Text(language("All people")).tag(Optional<UUID>.none)
-                        ForEach(controller.people.search("")) { person in
-                            Text(person.name).tag(Optional(person.id))
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
+            TextField(language("Search meetings…"), text: $search)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
 
             Divider()
 
-            if filteredMeetings.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "waveform.and.mic")
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
-                    Text(language("No meetings yet"))
-                        .font(.callout.weight(.medium))
-                    Text(language("Start a call in Meet, Zoom, Teams or FaceTime, click Record Meeting, or drop a recording here."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(filteredMeetings, selection: Binding(
-                    get: { controller.selectedMeetingID },
-                    set: { controller.selectedMeetingID = $0 }
-                )) { meeting in
-                    meetingRow(meeting)
-                        .tag(meeting.id)
-                }
-                .listStyle(.inset)
+            List(filteredMeetings, selection: Binding(
+                get: { controller.selectedMeetingID },
+                set: { controller.selectedMeetingID = $0 }
+            )) { meeting in
+                meetingRow(meeting)
+                    .tag(meeting.id)
             }
+            .listStyle(.inset)
         }
     }
 
@@ -172,35 +134,16 @@ struct MeetingsView: View {
                     .buttonStyle(.borderedProminent)
                 }
 
-                Button {
-                    showImporter = true
+                Menu {
+                    Button(language("Import Meeting…")) { showImporter = true }
+                    Button(language("Manage People…")) { showPeopleManager = true }
+                    Divider()
+                    Button(language("Meeting Settings")) { showSettings = true }
                 } label: {
-                    Image(systemName: "square.and.arrow.down")
+                    Image(systemName: "ellipsis")
                 }
-                .buttonStyle(.bordered)
-                .help(language("Import Meeting…"))
-                .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio, .movie], allowsMultipleSelection: true) { result in
-                    importMeetings((try? result.get()) ?? [])
-                }
-
-                Button {
-                    showPeopleManager = true
-                } label: {
-                    Image(systemName: "person.2")
-                }
-                .buttonStyle(.bordered)
-                .help(language("Manage People…"))
-
-                Button {
-                    showSettingsPopover.toggle()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }
-                .buttonStyle(.bordered)
-                .help(language("Meeting Settings"))
-                .popover(isPresented: $showSettingsPopover) {
-                    Localized { meetingSettingsPopover }
-                }
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
 
             if let err = controller.lastError {
@@ -209,111 +152,6 @@ struct MeetingsView: View {
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-    }
-
-    private var meetingSettingsPopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle(language("Detect meetings automatically"), isOn: $autoDetect)
-
-            HStack {
-                Text(language("Transcription language"))
-                Spacer()
-                Picker("", selection: $meetingLanguageRaw) {
-                    Text(language("Automatic")).tag(DictationLanguage.automatic.rawValue)
-                    Text(language("Portuguese")).tag(DictationLanguage.portuguese.rawValue)
-                    Text(language("English")).tag(DictationLanguage.english.rawValue)
-                }
-                .labelsHidden()
-                .frame(width: 130)
-            }
-
-            HStack {
-                Text(language("Microphone"))
-                Spacer()
-                Picker("", selection: $meetingMicrophoneUID) {
-                    Text(language("System Default")).tag("")
-                    if !audioInputs.isEmpty {
-                        Divider()
-                        ForEach(audioInputs) { input in
-                            Text(input.name).tag(input.id)
-                        }
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 160)
-            }
-
-            HStack {
-                Text(language("Keep meeting audio for"))
-                Spacer()
-                Picker("", selection: $audioRetentionDays) {
-                    Text(language("30 days")).tag(30)
-                    Text(language("Forever")).tag(0)
-                }
-                .labelsHidden()
-                .frame(width: 130)
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(language("Words"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                if !meetingWords.isEmpty {
-                    FlowLayout(spacing: 5) {
-                        ForEach(meetingWords, id: \.self) { word in
-                            HStack(spacing: 4) {
-                                Text(word).font(.caption)
-                                Button {
-                                    meetingWords.removeAll { $0 == word }
-                                    UserDefaults.standard.set(meetingWords, forKey: Preferences.meetingsWords)
-                                } label: {
-                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.secondary.opacity(0.16)))
-                        }
-                    }
-                }
-                TextField(language("Add a name or term, then press Return"), text: $wordDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .onSubmit {
-                        meetingWords = DictationWords.adding(wordDraft, to: meetingWords)
-                        UserDefaults.standard.set(meetingWords, forKey: Preferences.meetingsWords)
-                        wordDraft = ""
-                    }
-            }
-
-            let muted = Preferences.currentMutedMeetingApps
-            if !muted.isEmpty {
-                Divider()
-                Text(language("Muted apps"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                ForEach(muted, id: \.self) { bundleID in
-                    HStack {
-                        Text(bundleID).font(.caption).lineLimit(1)
-                        Spacer()
-                        Button(language("Ask again")) {
-                            controller.unmuteApp(bundleID: bundleID)
-                        }
-                        .controlSize(.mini)
-                    }
-                }
-            }
-        }
-        .padding(14)
-        .frame(width: 340)
-        .onAppear {
-            audioInputs = AudioInputs.available()
-            meetingWords = Preferences.currentMeetingsWords
         }
     }
 
@@ -451,52 +289,14 @@ struct MeetingsView: View {
             Spacer()
 
             HStack(spacing: 6) {
-                Button {
-                    let md = detailTab == .summary
+                CopyButton(title: detailTab == .summary ? language("Copy Notes") : language("Copy Transcript")) {
+                    detailTab == .summary
                         ? meeting.notesMarkdown(timeZone: .current)
                         : meeting.transcriptMarkdown(timeZone: .current)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(md, forType: .string)
-                    copiedBadge = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copiedBadge = false
-                    }
-                } label: {
-                    Label(
-                        copiedBadge ? language("Copied") : (detailTab == .summary ? language("Copy Notes") : language("Copy Transcript")),
-                        systemImage: copiedBadge ? "checkmark" : "doc.on.doc"
-                    )
                 }
                 .controlSize(.small)
-
-                Button {
-                    showReanalyzePopover.toggle()
-                } label: {
-                    Image(systemName: "sparkles")
-                }
-                .controlSize(.small)
-                .help(language("Re-analyze"))
-                .disabled(meeting.segments.isEmpty || meeting.status.isProcessing)
-                .popover(isPresented: $showReanalyzePopover) {
-                    Localized { reanalyzePopover(meeting) }
-                }
 
                 Menu {
-                    if meeting.audioFilename != nil && !meeting.status.isProcessing {
-                        Menu(language("Re-transcribe in")) {
-                            Button(language("Automatic")) {
-                                controller.retranscribe(meetingID: meeting.id, language: .automatic)
-                            }
-                            Button(language("Portuguese")) {
-                                controller.retranscribe(meetingID: meeting.id, language: .portuguese)
-                            }
-                            Button(language("English")) {
-                                controller.retranscribe(meetingID: meeting.id, language: .english)
-                            }
-                        }
-                        Divider()
-                    }
                     Button(language("Open Folder")) {
                         controller.openMeetingFolder(id: meeting.id)
                     }
@@ -511,28 +311,6 @@ struct MeetingsView: View {
                 .frame(width: 24)
             }
         }
-    }
-
-    private func reanalyzePopover(_ meeting: MeetingRecord) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(language("Re-analyze with custom focus"))
-                .font(.callout.weight(.semibold))
-            TextField(language("e.g. Focus on pricing objections and timeline commitments"), text: $customFocusPrompt, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                Spacer()
-                Button(language("Re-analyze")) {
-                    let prompt = customFocusPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                    controller.reanalyze(meetingID: meeting.id, customPrompt: prompt.isEmpty ? nil : prompt)
-                    showReanalyzePopover = false
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            }
-        }
-        .padding(12)
-        .frame(width: 300)
     }
 
     private func speakersBar(_ meeting: MeetingRecord) -> some View {

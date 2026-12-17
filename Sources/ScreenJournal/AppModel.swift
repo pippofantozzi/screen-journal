@@ -165,14 +165,6 @@ enum Preferences {
     }
 }
 
-/// What was on screen when she asked to note it.
-struct Moment {
-    let app: String?
-    let bundleID: String?
-    let windowTitle: String?
-    let frameID: String?
-}
-
 @MainActor
 @Observable
 final class AppModel {
@@ -187,8 +179,6 @@ final class AppModel {
     private(set) var isSorting = false
     private(set) var lastSortError: String?
     private(set) var lastCaptureError: String?
-    /// Incremented whenever labels or journal rows change from in-app actions, so open views reload.
-    private(set) var journalRevision = 0
 
     let store = JournalStore.default
     let updater = Updater()
@@ -278,80 +268,8 @@ final class AppModel {
         Task { await tick() }
     }
 
-    /// Read before the note window opens and takes focus.
-    func currentMoment() -> Moment {
-        let front = ActivityReader.frontmost
-        let frame = recorder.focusedFrame
-        let frontIsHers = front.map {
-            !SystemApps.isIgnored(app: $0.localizedName, bundleID: $0.bundleIdentifier, ownBundleID: ownBundleID)
-        } ?? false
-        return Moment(
-            app: frontIsHers ? front?.localizedName : frame?.app,
-            bundleID: frontIsHers ? front?.bundleIdentifier : frame?.bundleID,
-            windowTitle: frame?.windowTitle,
-            frameID: frame?.id
-        )
-    }
-
-    func addNote(_ text: String, about moment: Moment) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        recorder.record(EventRecord(
-            at: Date(), kind: .note, app: moment.app, bundleID: moment.bundleID,
-            windowTitle: moment.windowTitle, frameID: moment.frameID, text: trimmed
-        ))
-    }
-
     func openFolder() {
         NSWorkspace.shared.open(store.root)
-    }
-
-    /// Permanently removes the last `minutes` of capture (and any open frames), rebuilds summaries, and refreshes today's counters.
-    @discardableResult
-    func forgetRecent(minutes: Int) async -> Int {
-        let now = Date()
-        let from = now.addingTimeInterval(-Double(minutes) * 60)
-        return await forget(.range(from: from, to: now))
-    }
-
-    /// Permanently removes stretches of local time (e.g. a single session from `ScreensView`).
-    @discardableResult
-    func forget(_ target: Forget.Target) async -> Int {
-        await recorder.closeAll(at: Date())
-        let removed = (try? await worker.forget(target)) ?? 0
-        let today = store.day(of: Date())
-        momentsToday = await worker.frameCount(day: today)
-        bytesToday = await worker.size(day: today)
-        settled.removeAll()
-        journalRevision += 1
-        return removed
-    }
-
-    /// Saves a manual label correction (`source: .agent`) for one session so it overrides the model's answer.
-    func correctLabel(session: Session, work: Double, automatable: Double, task: String) async {
-        guard case .success(let setup) = store.labelSetup() else { return }
-        let day = store.day(of: session.start)
-        let label = Label(session: session.start, work: work, automatable: automatable, task: task, def: setup.def, source: .agent)
-        try? await worker.appendLabels([label], day: day)
-        journalRevision += 1
-    }
-
-    /// Adds an app's bundle identifier to the excluded list if not already present.
-    func excludeApp(bundleID: String) {
-        var current = Preferences.currentExcludedApps
-        guard !current.contains(bundleID) else { return }
-        current.append(bundleID)
-        defaults.set(current, forKey: Preferences.excludedApps)
-    }
-
-    /// Triggers background session sorting immediately (e.g. from "Your Week").
-    func sortNow() {
-        guard !isSorting else { return }
-        guard let gateway = DecisionGateway.configured() else {
-            lastSortError = Preferences.currentLanguage("Connect AI in Settings → General.")
-            return
-        }
-        runSort(gateway: gateway)
     }
 
     /// Asks the model about every session but her corrections on the chosen days, for when it got better under the same name.
@@ -483,9 +401,6 @@ final class AppModel {
                 if let first = outcome.failures.first {
                     self.lastSortError = friendlySortError(first)
                 }
-                if outcome.sorted > 0 {
-                    self.journalRevision += 1
-                }
             case .failure(let error):
                 self.lastSortError = error.localizedDescription
             }
@@ -499,7 +414,12 @@ final class AppModel {
         guard defaults.bool(forKey: Preferences.dropPersonal) else { return }
         let personal = await worker.personalSessions(before: store.day(of: Date()))
         guard !personal.isEmpty else { return }
-        await forget(.periods(personal.map { DateInterval(start: $0.start, end: $0.end) }))
+        await recorder.closeAll(at: Date())
+        _ = try? await worker.forget(.periods(personal.map { DateInterval(start: $0.start, end: $0.end) }))
+        let today = store.day(of: Date())
+        momentsToday = await worker.frameCount(day: today)
+        bytesToday = await worker.size(day: today)
+        settled.removeAll()
     }
 
     private func friendlySortError(_ message: String) -> String {

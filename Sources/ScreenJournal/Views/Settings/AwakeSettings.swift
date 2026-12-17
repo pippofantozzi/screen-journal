@@ -1,7 +1,7 @@
 import JournalCore
 import SwiftUI
 
-/// Controls closed-lid sleep prevention, optional display-awake hold, battery/thermal floors, and sudoers setup.
+/// The awake session and what it does when the lid closes, agents work, Wi-Fi drops, or the battery runs low.
 struct AwakeSettings: View {
     let awake: AwakeController
     @AppStorage(Preferences.awakeKeepDisplay) private var keepDisplay = false
@@ -16,7 +16,6 @@ struct AwakeSettings: View {
     @AppStorage(Preferences.awakeHotspotName) private var hotspotName = ""
     @AppStorage(Preferences.awakeNudgeTmux) private var nudgesTmux = false
     @Environment(\.language) private var language
-    @State private var copiedCommand = false
     @State private var frozenApps = Preferences.currentAwakeConfig.freeze.frozenApps
     @State private var keptApps = Preferences.currentAwakeConfig.freeze.keptApps
     @State private var agentNames = Preferences.currentAwakeConfig.agentNames.joined(separator: ", ")
@@ -49,20 +48,21 @@ struct AwakeSettings: View {
                     }
                 }
 
-                if awake.isActive {
+                if awake.sudoersReady {
+                    if awake.isActive && !awake.closedLidProtected {
+                        LabeledContent(language("Closed-lid access")) {
+                            Text(language("Lid-open only")).foregroundStyle(.orange)
+                        }
+                    }
+                } else {
                     LabeledContent(language("Closed-lid access")) {
-                        Text(awake.closedLidProtected ? language("Closed-lid protected") : language("Lid-open only"))
-                            .foregroundStyle(awake.closedLidProtected ? .green : .orange)
+                        HStack(spacing: 8) {
+                            CopyButton(title: language("Copy Setup Command")) { PmsetBridge.sudoersSetupCommand() }
+                            Button(language("Recheck"), action: awake.recheckSudoers)
+                        }
                     }
                 }
-            }
-
-            Section {
                 Toggle(language("Keep screen on and unlocked"), isOn: $keepDisplay)
-            } header: {
-                Text(language("Display"))
-            } footer: {
-                Text(language("Holds the display awake so screen-driving agents don't hit the lock screen. macOS restores normal idle sleep when the session ends."))
             }
 
             Section(language("When the lid closes")) {
@@ -85,6 +85,7 @@ struct AwakeSettings: View {
                 Toggle(language("Stay awake while agents work"), isOn: $startsWithAgents)
                 TextField(language("Agent commands"), text: $agentNames, prompt: Text(verbatim: "claude, codex"))
                 TextField(language("Terminals"), text: $terminalNames, prompt: Text(verbatim: "ghostty, tmux"))
+                Toggle(language("Tell marked tmux panes to continue"), isOn: $nudgesTmux)
             }
 
             Section(language("If Wi-Fi drops")) {
@@ -110,10 +111,9 @@ struct AwakeSettings: View {
                         }
                     }
                 }
-                Toggle(language("Tell marked tmux panes to continue"), isOn: $nudgesTmux)
             }
 
-            Section {
+            Section(language("Battery & Heat")) {
                 Stepper(
                     lowPowerFloor > 0
                         ? language("Low Power Mode below %@%%", "\(lowPowerFloor)")
@@ -131,33 +131,6 @@ struct AwakeSettings: View {
                     step: 5
                 )
                 Toggle(language("Thermal protection"), isOn: $thermalRules)
-            } header: {
-                Text(language("Battery & Heat"))
-            } footer: {
-                Text(language("Turns on Low Power Mode when hot or on low battery, and ends the session before the battery runs dry or the Mac overheats."))
-            }
-
-            Section {
-                LabeledContent(language("Passwordless pmset")) {
-                    HStack(spacing: 8) {
-                        Text(awake.sudoersReady ? language("Ready") : language("Not configured"))
-                            .foregroundStyle(awake.sudoersReady ? .green : .orange)
-                        if !awake.sudoersReady {
-                            Button(action: copySetupCommand) {
-                                Label(
-                                    copiedCommand ? language("Copied") : language("Copy Setup Command"),
-                                    systemImage: copiedCommand ? "checkmark" : "doc.on.doc"
-                                )
-                                .contentTransition(.symbolEffect(.replace))
-                            }
-                            Button(language("Recheck"), action: awake.recheckSudoers)
-                        }
-                    }
-                }
-            } header: {
-                Text(language("Closed-lid access"))
-            } footer: {
-                Text(language("Lets Screen Journal disable lid-close sleep safely via pmset and restore it automatically when the timer ends or the app quits."))
             }
         }
         .formStyle(.grouped)
@@ -186,14 +159,5 @@ struct AwakeSettings: View {
     private func removeHotspotPassword() {
         HotspotPassword.secret.remove()
         hotspotPasswordSaved = false
-    }
-
-    private func copySetupCommand() {
-        Clipboard.write(PmsetBridge.sudoersSetupCommand())
-        withAnimation(.spring(duration: 0.3)) { copiedCommand = true }
-        Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            withAnimation(.spring(duration: 0.3)) { copiedCommand = false }
-        }
     }
 }

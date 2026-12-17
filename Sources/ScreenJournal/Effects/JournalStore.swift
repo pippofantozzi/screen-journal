@@ -101,20 +101,6 @@ struct JournalStore: Sendable {
         try JournalCoding.decodeLines(Session.self, from: read(dayDir(day).appending(path: "sessions.jsonl")))
     }
 
-    /// The seven days ending on `day` under her current setup; days with nothing on disk count as empty.
-    func weekReport(endingOn day: String) -> Result<WeekReport, LabelError> {
-        labelSetup().flatMap { setup in
-            do {
-                let days = WeekReport.days(endingOn: day)
-                let sessions = try days.flatMap { try self.sessions(day: $0) }
-                let labels = try days.flatMap { try self.labels(day: $0) }
-                return .success(WeekReport(endingOn: day, sessions: sessions, labels: labels, def: setup.def))
-            } catch {
-                return .failure(LabelError(message: "Couldn't read the journal: \(error.localizedDescription)"))
-            }
-        }
-    }
-
     /// Where a session's screenshot is; it may be gone once the day passes retention.
     func screenshot(of session: Session) -> URL {
         dayDir(day(of: session.start)).appending(path: session.representativeFrame)
@@ -251,7 +237,7 @@ struct JournalStore: Sendable {
         return removed
     }
 
-    /// Sessions clearly not her work on days before `today`, so she has a day to correct one in Your Week first.
+    /// Sessions clearly not her work on days before `today`, so today's answers can still change before anything is deleted.
     /// None until she has described her work: without it, a client's Instagram reads as leisure.
     func personalSessions(before today: String) throws -> [Session] {
         let setup = try labelSetup().get()
@@ -374,10 +360,6 @@ actor JournalWorker {
 
     func personalSessions(before today: String) -> [Session] {
         (try? store.personalSessions(before: today)) ?? []
-    }
-
-    func appendLabels(_ labels: [Label], day: String) throws {
-        try store.append(labels, day: day)
     }
 
     func frameCount(day: String) -> Int {

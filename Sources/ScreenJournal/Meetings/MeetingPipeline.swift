@@ -200,8 +200,7 @@ struct MeetingPipeline: Sendable {
         switch await gateway.analyzeMeeting(
             record: record,
             knownPeople: updatedDirectory.people,
-            ocrContext: record.ocrSummary,
-            customPrompt: nil
+            ocrContext: record.ocrSummary
         ) {
         case .success(let analysis):
             record = record.applying(analysis: analysis, directory: updatedDirectory)
@@ -214,10 +213,9 @@ struct MeetingPipeline: Sendable {
         }
     }
 
-    /// Re-runs only the write model analysis with current speaker names and an optional custom focus prompt.
+    /// Re-runs only the write model analysis with current speaker names.
     func reanalyze(
         meetingID: String,
-        customPrompt: String? = nil,
         onProgress: (@Sendable (MeetingRecord) -> Void)? = nil
     ) async -> Result<MeetingRecord, LabelError> {
         guard var record = meetingStore.loadMeeting(id: meetingID) else {
@@ -234,8 +232,7 @@ struct MeetingPipeline: Sendable {
         switch await gateway.analyzeMeeting(
             record: record,
             knownPeople: directory.people,
-            ocrContext: record.ocrSummary,
-            customPrompt: customPrompt
+            ocrContext: record.ocrSummary
         ) {
         case .success(let analysis):
             record = record.applying(analysis: analysis, directory: directory)

@@ -4,8 +4,6 @@ import Carbon.HIToolbox
 /// Each has its own id, so several can be registered at once. Unregistered when released.
 @MainActor
 final class GlobalHotKey {
-    /// ⌥Space: one easy chord, free in macOS; ChatGPT's desktop app claims it by default.
-    static let note = (keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey), label: "⌥Space")
     /// ⌃⌥P: free in macOS and WhatsApp, and types no accent the way a bare ⌥ chord does.
     static let polish = (keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(controlKey | optionKey), label: "⌃⌥P")
     /// ⌃⌥E: polish's neighbour, E for export.

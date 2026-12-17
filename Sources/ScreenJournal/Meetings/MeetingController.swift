@@ -414,37 +414,10 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    /// Re-transcribes and re-analyzes a meeting with an explicit language override.
-    func retranscribe(meetingID: String, language: DictationLanguage) {
-        guard !processingMeetingIDs.contains(meetingID), var record = meetingStore.loadMeeting(id: meetingID), record.audioFilename != nil else { return }
-        record.language = language
-        forgetVoices(heardIn: record)
-        meetingStore.clearChunks(meetingID: meetingID)
-        record.segments = []
-        record.speakers = []
-        record.analysis = nil
-        record.status = .pendingTranscription
-        guard saveChanges(record) else { return }
-        queueProcessing(meetingID: meetingID)
-    }
-
     private func forgetVoices(heardIn record: MeetingRecord) {
         changePeople { directory in
             record.speakers.reduce(directory) { people, slot in
                 people.attributing(speakerID: slot.rawID, meetingID: record.id, embedding: nil, at: record.startedAt, to: nil, insteadOf: slot.personID)
-            }
-        }
-    }
-
-    func reanalyze(meetingID: String, customPrompt: String?) {
-        guard let gateway = SpeechGateway.configured() else {
-            lastError = Preferences.currentLanguage("Connect AI in Settings → General.")
-            return
-        }
-        let pipeline = MeetingPipeline(meetingStore: meetingStore, journalStore: journalStore, gateway: gateway)
-        Task(priority: .utility) {
-            _ = await pipeline.reanalyze(meetingID: meetingID, customPrompt: customPrompt) { [weak self] record in
-                Task { @MainActor in self?.updateMeeting(record) }
             }
         }
     }

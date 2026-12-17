@@ -87,7 +87,6 @@ struct SpeechGateway: Sendable {
         record: MeetingRecord,
         knownPeople: [Person],
         ocrContext: String?,
-        customPrompt: String? = nil,
         timeout: TimeInterval = 120
     ) async -> Result<MeetingAnalysis, LabelError> {
         let body: Data
@@ -97,12 +96,11 @@ struct SpeechGateway: Sendable {
                 record: record,
                 knownPeople: knownPeople,
                 ocrContext: ocrContext,
-                customPrompt: customPrompt,
                 zeroRetention: Self.zeroRetention
             )
         } catch { return .failure(LabelError(message: error.localizedDescription)) }
         return await GatewayHTTP.post(Self.chatURL, key: key, body: body, timeout: timeout)
-            .flatMap { MeetingAnalysisCodec.decode($0, customPrompt: customPrompt) }
+            .flatMap { MeetingAnalysisCodec.decode($0) }
     }
 
     private func written(_ body: Data) async -> Result<String, LabelError> {

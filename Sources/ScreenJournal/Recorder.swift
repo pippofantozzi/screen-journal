@@ -39,9 +39,6 @@ final class Recorder {
         self.worker = worker
     }
 
-    /// The open record on the display holding the frontmost app.
-    var focusedFrame: FrameRecord? { open.values.first(where: \.focused) }
-
     func tick(policy: CapturePolicy, isPaused: Bool) async -> TickOutcome {
         let now = Date()
         let frontmost = ActivityReader.frontmost

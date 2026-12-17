@@ -209,7 +209,6 @@ public struct MeetingAnalysis: Codable, Equatable, Sendable {
     public var topics: [Topic]
     public var openQuestions: [String]
     public var speakerGuesses: [SpeakerGuess]
-    public var customPrompt: String?
 
     public init(
         title: String,
@@ -218,8 +217,7 @@ public struct MeetingAnalysis: Codable, Equatable, Sendable {
         actionItems: [ActionItem] = [],
         topics: [Topic] = [],
         openQuestions: [String] = [],
-        speakerGuesses: [SpeakerGuess] = [],
-        customPrompt: String? = nil
+        speakerGuesses: [SpeakerGuess] = []
     ) {
         self.title = title
         self.tldr = tldr
@@ -228,7 +226,6 @@ public struct MeetingAnalysis: Codable, Equatable, Sendable {
         self.topics = topics
         self.openQuestions = openQuestions
         self.speakerGuesses = speakerGuesses
-        self.customPrompt = customPrompt
     }
 }
 

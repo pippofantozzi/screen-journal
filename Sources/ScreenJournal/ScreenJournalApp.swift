@@ -26,7 +26,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         quitGracefullyOnSIGTERM()
-        windows.startNoteShortcut()
         windows.useWhatsAppShortcut(Preferences.currentWhatsAppShortcut)
         windows.startDictation()
         windows.startAwake()
@@ -64,14 +63,13 @@ final class WindowPresenter {
     private let model: AppModel
     private var windows: [String: NSWindow] = [:]
     private var closeTokens: [String: NSObjectProtocol] = [:]
-    private var noteShortcut: GlobalHotKey?
     private var whatsappHotKey: GlobalHotKey?
     private var whatsappTap: KeyWatcher?
     private var waitForWhatsAppTrust: Task<Void, Never>?
     let dictation = DictationController()
     let awake = AwakeController()
     let meetings: MeetingController
-    let settingsNavigation = SettingsNavigation()
+    let navigation = MainNavigation()
 
     init(model: AppModel) {
         self.model = model
@@ -88,59 +86,30 @@ final class WindowPresenter {
         }
     }
 
-    func showGuide() {
-        show("guide", title: language("How Screen Journal Works"), size: CGSize(width: 520, height: 560), chromeless: true) {
-            GuideView { [weak self] in self?.close("guide") }
-        }
+    func showSettings() {
+        showMain(pane: navigation.lastSettingsPane)
     }
 
-    func showWeek() {
-        show("week", title: language("Your Week"), size: CGSize(width: 620, height: 680)) {
-            WeekView(model: self.model)
-        }
+    func showMeetings() {
+        showMain(pane: .meetings)
     }
 
-    func showSettings(pane: SettingsView.Pane? = nil) {
-        if let pane { settingsNavigation.pane = pane }
-        show("settings", title: language("Screen Journal Settings"), size: CGSize(width: 920, height: 660), resizable: true) {
-            SettingsView(
+    /// One window for everything she opens the app to do: her meetings on top, each setting's pane below.
+    private func showMain(pane: MainView.Pane) {
+        navigation.pane = pane
+        show("main", title: "Screen Journal", size: CGSize(width: 940, height: 660)) {
+            MainView(
                 model: self.model,
                 dictation: self.dictation,
                 awake: self.awake,
                 meetings: self.meetings,
-                navigation: self.settingsNavigation,
-                noteShortcutWorks: self.noteShortcutWorks,
+                navigation: self.navigation,
                 useWhatsAppShortcut: { [weak self] in self?.useWhatsAppShortcut($0) }
-            ) { [weak self] in self?.showGuide() }
+            )
         }
     }
 
-    func showMeetings() {
-        showSettings(pane: .meetings)
-    }
-
-    /// Asks for confirmation before permanently removing the last `minutes` of capture.
-    func confirmForgetRecent(minutes: Int) {
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = language("Forget the last %@ minutes?", "\(minutes)")
-        alert.informativeText = language("This permanently deletes recent snapshots, text and screenshots from your journal.")
-        alert.addButton(withTitle: language("Forget"))
-        alert.addButton(withTitle: language("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        Task { await model.forgetRecent(minutes: minutes) }
-    }
-
-    /// Stays off when another app already holds the combination; the menu item still works.
-    func startNoteShortcut() {
-        let key = GlobalHotKey.note
-        noteShortcut = GlobalHotKey(keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.showNote() }
-    }
-
-    var noteShortcutWorks: Bool { noteShortcut != nil }
-
-    /// Off, ⌃⌥E from any app, or a bare Left ⌘ tap while WhatsApp is in front; the menu item works either way.
+    /// Off, ⌃⌥E from any app, or a bare Left ⌘ tap while WhatsApp is in front.
     func useWhatsAppShortcut(_ shortcut: WhatsApp.Shortcut) {
         whatsappHotKey = nil
         whatsappTap = nil
@@ -196,25 +165,6 @@ final class WindowPresenter {
         meetings.stopSyncForQuit()
     }
 
-    /// A floating panel that takes typing without activating the app: her app stays in front,
-    /// so the note is about what she was doing and the journal sees no app switch.
-    func showNote() {
-        if let existing = windows["note"] {
-            existing.makeKeyAndOrderFront(nil)
-            return
-        }
-        let moment = model.currentMoment()
-        showPanel("note", title: language("Note this moment")) {
-            NoteView(
-                onSave: { [weak self] text in
-                    self?.model.addNote(text, about: moment)
-                    self?.close("note")
-                },
-                onCancel: { [weak self] in self?.close("note") }
-            )
-        }
-    }
-
     /// Over WhatsApp without activating Screen Journal, with the chat open there already picked.
     func showWhatsAppExport() {
         if let existing = windows["whatsapp"] {
@@ -223,46 +173,36 @@ final class WindowPresenter {
         }
         let chats = WhatsAppStore.chats()
         let open = WhatsApp.chat(named: WhatsAppWindow.openChatName(), among: (try? chats.get()) ?? [])
-        showPanel("whatsapp", title: language("Export WhatsApp chat"), size: CGSize(width: 780, height: 550)) {
-            WhatsAppExportView(chats: chats, open: open) { [weak self] in self?.close("whatsapp") }
-        }
-    }
-
-    /// A floating panel that takes typing without activating the app.
-    private func showPanel<Content: View>(_ id: String, title: String, size: CGSize = CGSize(width: 420, height: 170), content: () -> Content) {
-        let panel = NotePanel(
-            contentRect: CGRect(origin: .zero, size: size),
+        let panel = TypingPanel(
+            contentRect: CGRect(origin: .zero, size: CGSize(width: 780, height: 550)),
             styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false
         )
-        panel.title = title
+        panel.title = language("Export WhatsApp chat")
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
-        let root = content()
-        panel.contentView = NSHostingView(rootView: Localized { root })
+        panel.contentView = NSHostingView(rootView: Localized {
+            WhatsAppExportView(chats: chats, open: open) { [weak self] in self?.close("whatsapp") }
+        })
         panel.center()
-        track(panel, as: id)
+        track(panel, as: "whatsapp")
         panel.makeKeyAndOrderFront(nil)
     }
 
     /// Window titles are AppKit's, read once when a window opens.
     private var language: Language { Preferences.currentLanguage }
 
-    private func show<Content: View>(_ id: String, title: String, size: CGSize, chromeless: Bool = false, resizable: Bool = false, content: () -> Content) {
+    private func show<Content: View>(_ id: String, title: String, size: CGSize, chromeless: Bool = false, content: () -> Content) {
         if let existing = windows[id] {
             bringForward(existing)
             return
         }
-        var style: NSWindow.StyleMask = chromeless ? [.titled, .closable, .fullSizeContentView] : [.titled, .closable]
-        if resizable { style.insert(.resizable) }
         let window = NSWindow(
             contentRect: CGRect(origin: .zero, size: size),
-            styleMask: style,
+            styleMask: chromeless ? [.titled, .closable, .fullSizeContentView] : [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false
         )
-        if resizable {
-            window.minSize = CGSize(width: 720, height: 520)
-        }
+        if !chromeless { window.minSize = CGSize(width: 780, height: 520) }
         window.title = title
         window.titlebarAppearsTransparent = chromeless
         window.titleVisibility = chromeless ? .hidden : .visible
@@ -303,6 +243,6 @@ final class WindowPresenter {
 }
 
 /// Panels only become key for text fields when asked to; this one always may.
-private final class NotePanel: NSPanel {
+private final class TypingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }

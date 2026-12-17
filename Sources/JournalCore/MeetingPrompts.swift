@@ -275,7 +275,6 @@ public enum MeetingAnalysisCodec {
         record: MeetingRecord,
         knownPeople: [Person],
         ocrContext: String?,
-        customPrompt: String? = nil,
         zeroRetention: Bool = true
     ) throws -> Data {
         var sections: [String] = []
@@ -313,10 +312,6 @@ public enum MeetingAnalysisCodec {
         }.joined(separator: "\n")
         sections.append("<transcript>\n\(transcriptLines)\n</transcript>")
 
-        if let customPrompt, !customPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            sections.append("<extra_focus>\n\(customPrompt.trimmingCharacters(in: .whitespacesAndNewlines))\n</extra_focus>")
-        }
-
         return try JSONEncoder().encode(Request(
             model: model,
             messages: [
@@ -327,7 +322,7 @@ public enum MeetingAnalysisCodec {
         ))
     }
 
-    public static func decode(_ data: Data, customPrompt: String? = nil) -> Result<MeetingAnalysis, LabelError> {
+    public static func decode(_ data: Data) -> Result<MeetingAnalysis, LabelError> {
         guard let content = (try? JSONDecoder().decode(Response.self, from: data))?.choices.first?.message.content else {
             return .failure(LabelError(message: "Unexpected reply: \(String(decoding: data.prefix(200), as: UTF8.self))"))
         }
@@ -360,8 +355,7 @@ public enum MeetingAnalysisCodec {
                     confidence: $0.confidence ?? 0.6,
                     reason: $0.reason ?? ""
                 )
-            },
-            customPrompt: customPrompt
+            }
         )
         return .success(analysis)
     }

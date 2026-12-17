@@ -30,7 +30,7 @@ struct SessionSorter: Sendable {
         let def: String
     }
 
-    /// Covers Your Week and then some.
+    /// A week and a day, so a weekly review never meets an unsorted session.
     static let recentDays = 8
 
     /// The recent days' pending sessions, asked and kept, skipping days already settled under this setup.

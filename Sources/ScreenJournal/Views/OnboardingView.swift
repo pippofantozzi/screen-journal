@@ -177,7 +177,7 @@ private struct ReadyStep: View {
     var body: some View {
         StepCard(
             title: language("You're all set"),
-            message: language("Look for the little aperture in your menu bar. Press ⌥Space in any app to jot down what's going on, especially when something feels tedious. It starts by itself when you log in; pause it from the menu any time.")
+            message: language("Look for the little aperture in your menu bar. It starts by itself when you log in; pause it from the menu any time.")
                 + (loginFailed ? "\n\n" + language("macOS didn't let it open at login: move the app to Applications and open it again.") : ""),
             action: (language("Start Journaling"), onStart)
         )
