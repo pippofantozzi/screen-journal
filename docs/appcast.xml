@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.17.0</title>
+      <description><![CDATA[Import a recorded meeting into Meetings; labels move to Jev 1.16.0 and writing to Muse Ember 1.1.]]></description>
+      <pubDate>Thu, 17 Dec 2026 15:35:48 -0300</pubDate>
+      <sparkle:version>81</sparkle:version>
+      <sparkle:shortVersionString>0.17.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.17.0/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="SRzIwTJ9m9j7ttAP7zhTwW8GZeHXo3O+N7uv4K+IOwjrzXt/jwm/Ba333/EhnHLtdU0L6xypz52hCvYFjxoJCQ==" length="18942724"/>
+    </item>
+    <item>
       <title>0.16.5</title>
       <description><![CDATA[Dictation and meeting notes use DeepSeek V4.1 Flash 1214 on the cheapest zero-retention host with full weights.]]></description>
       <pubDate>Wed, 16 Dec 2026 09:24:57 -0300</pubDate>
