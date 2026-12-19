@@ -18,8 +18,8 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
     private(set) var activeMeetingID: String?
     private(set) var recordingAppName: String?
     private(set) var recordingElapsed: TimeInterval = 0
-    private(set) var micLevel: Float = 0
-    private(set) var systemLevel: Float = 0
+    @ObservationIgnored private(set) var micLevel: Float = 0
+    @ObservationIgnored private(set) var systemLevel: Float = 0
     private(set) var lastError: String?
 
     // Prompt pill state
@@ -81,7 +81,8 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         detectTask = Task { [weak self] in
             while !Task.isCancelled, let self {
                 await self.tickDetector()
-                try? await Task.sleep(for: .seconds(2))
+                let interval: Duration = self.isRecording ? .seconds(5) : .seconds(2)
+                try? await Task.sleep(for: interval)
             }
         }
     }
@@ -110,15 +111,33 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
         let snapshot = detector
         let locked = lockWatcher.isLocked
         let dictating = isDictatingProvider()
-        let mic = micLevel, system = systemLevel
-        let probe = await Task.detached(priority: .background) {
-            AudioProcessMonitor.probe(
-                scope: snapshot.probeScope,
+        let liveLevels = recorder?.currentLevels()
+        let mic = liveLevels?.mic ?? micLevel
+        let system = liveLevels?.system ?? systemLevel
+        let probe: MeetingProbe
+        if snapshot.probeScope == .levels || locked {
+            probe = MeetingProbe(
+                now: Date(),
+                activeAudioApps: [],
+                visibleWindows: [],
+                ownPID: ProcessInfo.processInfo.processIdentifier,
                 excludedBundleIDs: Set(Preferences.currentExcludedApps),
                 mutedBundleIDs: Set(Preferences.currentMutedMeetingApps),
-                isLocked: locked, isDictating: dictating, micLevel: mic, systemLevel: system
+                isLocked: locked,
+                isDictating: dictating,
+                micLevel: mic,
+                systemLevel: system
             )
-        }.value
+        } else {
+            probe = await Task.detached(priority: .background) {
+                AudioProcessMonitor.probe(
+                    scope: snapshot.probeScope,
+                    excludedBundleIDs: Set(Preferences.currentExcludedApps),
+                    mutedBundleIDs: Set(Preferences.currentMutedMeetingApps),
+                    isLocked: locked, isDictating: dictating, micLevel: mic, systemLevel: system
+                )
+            }.value
+        }
         guard !Task.isCancelled, !transitioning, snapshot == detector,
               locked == lockWatcher.isLocked, dictating == isDictatingProvider() else { return }
 
@@ -235,7 +254,10 @@ final class MeetingController: NSObject, AVAudioPlayerDelegate {
                 guard let self, self.isRecording, self.activeMeetingID == folderID else { return }
                 self.micLevel = levels.mic
                 self.systemLevel = levels.system
-                self.recordingElapsed = levels.elapsedSeconds
+                let wholeSeconds = floor(levels.elapsedSeconds)
+                if wholeSeconds != self.recordingElapsed {
+                    self.recordingElapsed = wholeSeconds
+                }
             }
         }
 

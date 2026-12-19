@@ -30,6 +30,8 @@
 	<string>macOS shares Wi-Fi network names only with Location access. Keep Awake uses the name to return from your phone's hotspot to your Wi-Fi. Your location is never read.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Dictation sends what you say to an AI that keeps nothing, then types the text where your cursor is.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Screen Journal records the other people in your meetings alongside your microphone using macOS system audio capture. Everything stays on this Mac.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Screen Journal saves a snapshot of your screen when it changes, so you can later ask Claude what to automate. Everything stays on this Mac.</string>
 	<key>SUFeedURL</key>
