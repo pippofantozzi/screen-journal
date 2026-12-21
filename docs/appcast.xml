@@ -4,6 +4,15 @@
     <title>Screen Journal</title>
     <!-- items -->
     <item>
+      <title>0.20.0</title>
+      <description><![CDATA[Keep Awake now follows T3 Code: it starts and stays on exactly while T3 Code's agents are working, and T3 Code keeps running when the lid closes.]]></description>
+      <pubDate>Mon, 21 Dec 2026 16:43:15 -0300</pubDate>
+      <sparkle:version>93</sparkle:version>
+      <sparkle:shortVersionString>0.20.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/pippofantozzi/screen-journal/releases/download/v0.20.0/ScreenJournal.zip" type="application/octet-stream" sparkle:edSignature="MyMusbX72CAyHBZv+djtWDv94+8VBa+k3jyimK9nPTb5gJ0msViD27IBpvDmzXlotMRBYB9omHgYNnGQcOC+Aw==" length="19052590"/>
+    </item>
+    <item>
       <title>0.19.1</title>
       <description><![CDATA[Meetings record with a fraction of the CPU and battery: uses native macOS Core Audio capture instead of screen capture, cuts wakeups by 50x, and keeps your Mac cool during long calls without losing audio quality.]]></description>
       <pubDate>Fri, 18 Dec 2026 22:41:55 -0300</pubDate>
