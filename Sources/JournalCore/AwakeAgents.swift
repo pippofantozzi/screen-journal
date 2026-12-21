@@ -1,11 +1,15 @@
 import Foundation
 
-/// Tells working agents from idle ones by the processor time their process families use between two looks.
+/// Tells working agents from idle ones by the processor time their process families use between two looks,
+/// or by a hold on system sleep anywhere in the family, which is how agent apps announce work.
 /// Measured on an M-series Mac: a working Claude Code session uses 6–7% of a core, an idle one about 1%.
 public struct AgentActivity: Equatable, Sendable {
     public static let defaultNames = ["claude", "codex", "agy", "cursor-agent"]
     /// Whatever else runs inside these counts as work too: builds, scripts, servers.
     public static let defaultTerminals = ["ghostty", "tmux"]
+    /// Hold system sleep exactly while their agents run, so only the hold counts; their own drawing never does.
+    /// Matched by prefix: "T3 Code" covers "T3 Code (Beta)".
+    public static let holdingApps = ["T3 Code"]
     public static let busyShare = 0.03
     /// An agent that stopped working this long ago has finished, not paused between steps.
     public static let settledAfter: TimeInterval = 60
@@ -21,14 +25,27 @@ public struct AgentActivity: Equatable, Sendable {
         a.cpuAtLastLook == b.cpuAtLastLook && a.lastLook == b.lastLook && a.busy == b.busy
     }
 
-    /// The names of the agents working now, one per session, then of the terminals with other work running in them.
-    /// A terminal's own drawing and the agents inside it are left out of its count.
+    /// The names of the agents working now, one per session, then of the terminals with other work running in them,
+    /// then of the holding apps. A terminal's own drawing and the agents inside it are left out of its count.
+    /// `holdingSleep` are the processes holding system sleep off, or that one is held for.
     @discardableResult
-    public mutating func observe(processes: [RunningProcess], names: [String], terminals: [String] = [], now: Date) -> [String] {
+    public mutating func observe(
+        processes: [RunningProcess],
+        names: [String],
+        terminals: [String] = [],
+        apps: [String] = [],
+        holdingSleep: Set<Int32> = [],
+        now: Date
+    ) -> [String] {
         let wanted = Set(names.map { $0.lowercased() })
         let hosts = Set(terminals.map { $0.lowercased() }).subtracting(wanted)
+        let appPrefixes = apps.map { $0.lowercased() }
         let isAgent = { (process: RunningProcess) in wanted.contains(process.name.lowercased()) }
         let isTerminal = { (process: RunningProcess) in hosts.contains(process.name.lowercased()) }
+        let isApp = { (process: RunningProcess) in
+            let name = process.name.lowercased()
+            return appPrefixes.contains { name.hasPrefix($0) }
+        }
         let tree = ProcessTree(processes)
         let agents = processes.filter { isAgent($0) && !tree.hasAncestor($0, where: isAgent) }
         let agentFamilies = agents.map { tree.family(of: $0.pid) }
@@ -36,16 +53,24 @@ public struct AgentActivity: Equatable, Sendable {
         let terminalFamilies = processes
             .filter { isTerminal($0) && !tree.hasAncestor($0, where: isTerminal) }
             .map { terminal in (terminal, tree.family(of: terminal.pid).dropFirst().filter { !inAnAgent.contains($0.pid) }) }
-        let watched = zip(agents, agentFamilies).map { ($0, Array($1)) } + terminalFamilies.map { ($0.0, Array($0.1)) }
+        let appFamilies = processes
+            .filter { isApp($0) && !tree.hasAncestor($0, where: isApp) }
+            .map { ($0, tree.family(of: $0.pid)) }
+        let watched = zip(agents, agentFamilies).map { ($0, Array($1), true) }
+            + terminalFamilies.map { ($0.0, Array($0.1), true) }
+            + appFamilies.map { ($0.0, $0.1, false) }
         let elapsed = lastLook.map { now.timeIntervalSince($0) } ?? 0
 
         var cpuNow: [FrozenProcess: Double] = [:]
         busy = []
-        for (root, family) in watched {
+        for (root, family, countsProcessor) in watched {
             let key = FrozenProcess(pid: root.pid, startedAt: root.startedAt)
             let used = family.reduce(0) { $0 + $1.cpuSeconds }
             cpuNow[key] = used
-            guard elapsed > 0, let before = cpuAtLastLook[key], (used - before) / elapsed >= Self.busyShare else { continue }
+            let holdsSleep = family.contains { holdingSleep.contains($0.pid) }
+            let usesProcessor = countsProcessor && elapsed > 0
+                && cpuAtLastLook[key].map { (used - $0) / elapsed >= Self.busyShare } == true
+            guard holdsSleep || usesProcessor else { continue }
             busy.append(root.name)
             lastBusy[key] = (root.name, now)
         }

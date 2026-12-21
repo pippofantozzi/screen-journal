@@ -452,8 +452,11 @@ final class AwakeController {
 
     private func lookAtAgents() async {
         let config = Preferences.currentAwakeConfig
-        let processes = await Task.detached(priority: .utility) { ProcessTable.read() }.value
-        busyAgents = activity.observe(processes: processes, names: config.agentNames, terminals: config.terminalNames, now: Date())
+        let (processes, holds) = await Task.detached(priority: .utility) { (ProcessTable.read(), SleepHolds.read()) }.value
+        busyAgents = activity.observe(
+            processes: processes, names: config.agentNames, terminals: config.terminalNames,
+            apps: AgentActivity.holdingApps, holdingSleep: holds, now: Date()
+        )
     }
 
     private func heldByBusyAgents(_ current: AwakeSession) async -> AwakeSession {
@@ -522,7 +525,8 @@ final class AwakeController {
             let journal = try? AwakeStore.withLock { () -> AwakeJournal in
                 var diskJournal = AwakeStore.readJournal()
                 let targets = AppFreezer.targets(
-                    apps: apps, processes: ProcessTable.read(), policy: config.freeze, ownPID: ownPID, agentNames: config.agentNames
+                    apps: apps, processes: ProcessTable.read(), policy: config.freeze, ownPID: ownPID,
+                    agentNames: config.agentNames, holdingSleep: SleepHolds.read()
                 )
                 let mutes = config.muteOnLidClose && OutputMute.isMuted() == false
                 diskJournal.frozen = Array(Set(diskJournal.frozen).union(targets))

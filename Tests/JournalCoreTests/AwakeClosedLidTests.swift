@@ -162,6 +162,31 @@ struct AwakeClosedLidTests {
         #expect(look(terminal(drawing: 9, claude: 9, build: 8), at: 60) == ["claude", "ghostty"])
     }
 
+    @Test func anAgentAppIsBusyExactlyWhileItsFamilyHoldsSleepOff() {
+        let processes = [
+            RunningProcess(pid: 80, parent: 1, startedAt: 80, name: "T3 Code (Beta)", cpuSeconds: 0),
+            RunningProcess(pid: 81, parent: 80, startedAt: 81, name: "T3 Code (Beta) Helper (Renderer)"),
+            RunningProcess(pid: 82, parent: 80, startedAt: 82, name: "caffeinate"),
+            RunningProcess(pid: 90, parent: 1, startedAt: 90, name: "sharingd"),
+        ]
+        var drawing = processes
+        drawing[0] = RunningProcess(pid: 80, parent: 1, startedAt: 80, name: "T3 Code (Beta)", cpuSeconds: 50)
+        var activity = AgentActivity()
+        func look(_ processes: [RunningProcess], holding: Set<Int32>, at seconds: TimeInterval) -> [String] {
+            activity.observe(processes: processes, names: [], apps: AgentActivity.holdingApps, holdingSleep: holding, now: now.addingTimeInterval(seconds))
+        }
+        #expect(look(processes, holding: [82, 80], at: 0) == ["T3 Code (Beta)"])
+        #expect(look(drawing, holding: [90], at: 15) == [])
+        #expect(look(processes, holding: [81], at: 30) == ["T3 Code (Beta)"])
+    }
+
+    @Test func anAppHoldingSleepOffKeepsRunningWhenTheLidCloses() {
+        let held = AppFreezer.targets(
+            apps: apps, processes: processes, policy: AwakeFreezePolicy(mode: .listed), ownPID: 50, agentNames: [], holdingSleep: [12]
+        )
+        #expect(held.isEmpty)
+    }
+
     @Test func aChildThatExitsDoesNotCountAsWork() {
         var activity = AgentActivity()
         activity.observe(processes: agents(claude: 100, build: 50), names: ["claude"], now: now)

@@ -145,6 +145,32 @@ final class IOPMAssertionGuard {
     }
 }
 
+/// Who is holding system sleep off right now: each holder, and the process a tool like `caffeinate -w` holds it for.
+/// Screen Journal's own holds are left out.
+enum SleepHolds {
+    private static let types: Set<String> = [
+        kIOPMAssertionTypePreventUserIdleSystemSleep, kIOPMAssertionTypePreventSystemSleep, kIOPMAssertionTypeNoIdleSleep,
+    ]
+
+    static func read() -> Set<Int32> {
+        var raw: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess,
+              let byProcess = raw?.takeRetainedValue() as? [NSNumber: [[String: Any]]]
+        else { return [] }
+        var pids: Set<Int32> = []
+        for (holder, assertions) in byProcess {
+            for assertion in assertions where (assertion[kIOPMAssertionTypeKey] as? String).map(types.contains) == true {
+                pids.insert(holder.int32Value)
+                if let heldFor = assertion["AssertionOnBehalfOfPID"] as? NSNumber {
+                    pids.insert(heldFor.int32Value)
+                }
+            }
+        }
+        pids.remove(ProcessInfo.processInfo.processIdentifier)
+        return pids
+    }
+}
+
 /// Requests system sleep once `disablesleep` is restored and the laptop lid is closed.
 enum ClosedLidSleeper {
     static func requestSleep() {

@@ -105,14 +105,15 @@ public enum AppFreezer {
     /// Pausing these would hang the desktop itself.
     static let neverPaused: Set<String> = ["com.apple.finder", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver"]
 
-    /// Every process to pause for the lid-closed stretch. An app that has an agent, or Screen Journal, anywhere in
-    /// its family keeps running whatever the policy says: the session exists for that work.
+    /// Every process to pause for the lid-closed stretch. An app that has an agent, Screen Journal, or a hold on
+    /// system sleep anywhere in its family keeps running whatever the policy says: the session exists for that work.
     public static func targets(
         apps: [GUIApp],
         processes: [RunningProcess],
         policy: AwakeFreezePolicy,
         ownPID: Int32,
-        agentNames: [String]
+        agentNames: [String],
+        holdingSleep: Set<Int32> = []
     ) -> [FrozenProcess] {
         let tree = ProcessTree(processes)
         let agents = Set(agentNames.map { $0.lowercased() })
@@ -120,7 +121,9 @@ public enum AppFreezer {
         var taken: Set<Int32> = []
         for app in apps where policy.pauses(app.bundleID) && !neverPaused.contains(app.bundleID.lowercased()) {
             let family = tree.family(of: app.pid)
-            let isWorking = family.contains { $0.pid == ownPID || agents.contains($0.name.lowercased()) }
+            let isWorking = family.contains {
+                $0.pid == ownPID || agents.contains($0.name.lowercased()) || holdingSleep.contains($0.pid)
+            }
             guard !isWorking else { continue }
             for process in family where taken.insert(process.pid).inserted {
                 targets.append(FrozenProcess(pid: process.pid, startedAt: process.startedAt))
