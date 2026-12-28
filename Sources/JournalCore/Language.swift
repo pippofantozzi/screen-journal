@@ -123,7 +123,7 @@ public enum Language: String, CaseIterable, Sendable {
         "Paused until the lid opens": "Pausados até abrir a tampa",
         "Keep running": "Continuam rodando",
         "Agents": "Agentes",
-        "Stay awake while agents work": "Ficar acordado enquanto os agentes trabalham",
+        "Stay awake while terminal agents work": "Ficar acordado enquanto os agentes do terminal trabalham",
         "Agent commands": "Comandos dos agentes",
         "Terminals": "Terminais",
         "If Wi-Fi drops": "Se o Wi-Fi cair",

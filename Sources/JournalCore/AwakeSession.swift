@@ -169,6 +169,14 @@ public enum AwakeEndReason: String, Codable, Equatable, Sendable {
         case .user, .quit, .backstop, .startFailed: false
         }
     }
+
+    /// Her Stop and the safety floors win over work still going on; an expired timer or a crash recovery does not.
+    public var holdsBackAutoStart: Bool {
+        switch self {
+        case .user, .quit, .batteryFloor, .thermalCritical, .closedLidHeat, .startFailed: true
+        case .timer, .backstop: false
+        }
+    }
 }
 
 public struct AwakeConfig: Equatable, Sendable {

@@ -173,8 +173,8 @@ struct MenuContent: View {
 
     private var awakeLine: String? {
         guard let session = awake.session else { return nil }
-        if session.followsAgents, !awake.busyAgents.isEmpty {
-            return language("Awake · %@ working", awake.busyAgents.joined(separator: ", "))
+        if !awake.keptAwakeBy.isEmpty {
+            return language("Awake · %@ working", awake.keptAwakeBy.joined(separator: ", "))
         }
         let until = session.endsAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale))
         return language("Awake · %@ left (until %@)", awake.countdownText, until)

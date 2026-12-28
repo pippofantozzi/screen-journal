@@ -18,11 +18,19 @@ public struct AgentActivity: Equatable, Sendable {
     private var lastLook: Date?
     private var lastBusy: [FrozenProcess: (name: String, at: Date)] = [:]
     public private(set) var busy: [String] = []
+    /// The holding apps among `busy`.
+    public private(set) var holding: [String] = []
 
     public init() {}
 
     public static func == (a: AgentActivity, b: AgentActivity) -> Bool {
-        a.cpuAtLastLook == b.cpuAtLastLook && a.lastLook == b.lastLook && a.busy == b.busy
+        a.cpuAtLastLook == b.cpuAtLastLook && a.lastLook == b.lastLook && a.busy == b.busy && a.holding == b.holding
+    }
+
+    /// A holding app says exactly when it works, so it always keeps the Mac awake. The rest is a guess from
+    /// processor time, and counts only when asked for.
+    public func keepsAwake(countingAllAgents: Bool) -> Bool {
+        !(countingAllAgents ? busy : holding).isEmpty
     }
 
     /// The names of the agents working now, one per session, then of the terminals with other work running in them,
@@ -63,6 +71,7 @@ public struct AgentActivity: Equatable, Sendable {
 
         var cpuNow: [FrozenProcess: Double] = [:]
         busy = []
+        holding = []
         for (root, family, countsProcessor) in watched {
             let key = FrozenProcess(pid: root.pid, startedAt: root.startedAt)
             let used = family.reduce(0) { $0 + $1.cpuSeconds }
@@ -72,6 +81,7 @@ public struct AgentActivity: Equatable, Sendable {
                 && cpuAtLastLook[key].map { (used - $0) / elapsed >= Self.busyShare } == true
             guard holdsSleep || usesProcessor else { continue }
             busy.append(root.name)
+            if !countsProcessor { holding.append(root.name) }
             lastBusy[key] = (root.name, now)
         }
         cpuAtLastLook = cpuNow

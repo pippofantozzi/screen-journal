@@ -82,7 +82,7 @@ struct AwakeSettings: View {
             }
 
             Section(language("Agents")) {
-                Toggle(language("Stay awake while agents work"), isOn: $startsWithAgents)
+                Toggle(language("Stay awake while terminal agents work"), isOn: $startsWithAgents)
                 TextField(language("Agent commands"), text: $agentNames, prompt: Text(verbatim: "claude, codex"))
                 TextField(language("Terminals"), text: $terminalNames, prompt: Text(verbatim: "ghostty, tmux"))
                 Toggle(language("Tell marked tmux panes to continue"), isOn: $nudgesTmux)

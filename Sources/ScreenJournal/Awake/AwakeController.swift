@@ -19,6 +19,12 @@ final class AwakeController {
 
     var isActive: Bool { session != nil }
 
+    /// Whose work moves the session's end ahead now; empty while only the timer counts.
+    var keptAwakeBy: [String] {
+        guard let session else { return [] }
+        return session.followsAgents ? activity.busy : activity.holding
+    }
+
     private let assertions = IOPMAssertionGuard()
     private var monitorTask: Task<Void, Never>?
     private var thermalObserver: NSObjectProtocol?
@@ -40,7 +46,7 @@ final class AwakeController {
     private var lidWatcher: LidWatcher?
     private var activity = AgentActivity()
     private var agentWatch: Task<Void, Never>?
-    /// Stopped by her or by a safety floor while agents worked: not restarted until they go idle.
+    /// Stopped by her or by a safety floor: not restarted until the work going on now ends.
     private var autoStartHeldBack = false
     private var handoff = NetworkHandoff()
     private var isCheckingNetwork = false
@@ -233,7 +239,7 @@ final class AwakeController {
         wasHot = false
         lastError = outcome.error
         closedLid?.sessionEnded = reason
-        autoStartHeldBack = reason != .timer && !busyAgents.isEmpty
+        autoStartHeldBack = reason.holdsBackAutoStart
         writeStatus()
 
         if reason.sleepsClosedLid, !outcome.journal.sleepDisabledByUs {
@@ -460,7 +466,7 @@ final class AwakeController {
     }
 
     private func heldByBusyAgents(_ current: AwakeSession) async -> AwakeSession {
-        guard current.followsAgents, !busyAgents.isEmpty else { return current }
+        guard activity.keepsAwake(countingAllAgents: current.followsAgents) else { return current }
         let held = current.heldByAgents(at: Date())
         guard held != current else { return current }
         await Task.detached(priority: .utility) {
@@ -471,20 +477,27 @@ final class AwakeController {
         return held
     }
 
-    /// While no session runs: starts one when agents begin working, if she asked for that, and notices a lid
-    /// that opened after the session ended behind it.
+    private var workStartsSession: Bool {
+        activity.keepsAwake(countingAllAgents: Preferences.currentAwakeConfig.startsWithAgents)
+    }
+
+    /// While no session runs: starts one when T3 Code begins working, or any agent if she asked for that,
+    /// and notices a lid that opened after the session ended behind it.
     private func startWatchingAgents() {
         agentWatch = Task { [weak self] in
             while !Task.isCancelled, let self {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled, !self.isActive else { continue }
                 await self.reconcileLid()
-                guard Preferences.currentAwakeConfig.startsWithAgents else { continue }
                 await self.lookAtAgents()
-                if self.busyAgents.isEmpty {
+                if !self.workStartsSession {
                     self.autoStartHeldBack = false
                 } else if !self.autoStartHeldBack, !self.isActive {
-                    _ = await self.startFollowingAgents()
+                    if Preferences.currentAwakeConfig.startsWithAgents {
+                        _ = await self.startFollowingAgents()
+                    } else {
+                        _ = await self.startSession(duration: AwakeSession.agentIdleGrace)
+                    }
                 }
             }
         }

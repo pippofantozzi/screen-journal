@@ -180,6 +180,41 @@ struct AwakeClosedLidTests {
         #expect(look(processes, holding: [81], at: 30) == ["T3 Code (Beta)"])
     }
 
+    @Test func t3CodeAlwaysKeepsTheMacAwakeButOtherAgentsOnlyWhenAskedFor() {
+        let t3 = RunningProcess(pid: 80, parent: 1, startedAt: 80, name: "T3 Code (Beta)")
+        var activity = AgentActivity()
+        func look(claude: Double, holding: Set<Int32>, at seconds: TimeInterval) {
+            activity.observe(
+                processes: agents(claude: claude) + [t3], names: ["claude"], apps: AgentActivity.holdingApps,
+                holdingSleep: holding, now: now.addingTimeInterval(seconds)
+            )
+        }
+        look(claude: 0, holding: [80], at: 0)
+        #expect(activity.keepsAwake(countingAllAgents: false) && activity.keepsAwake(countingAllAgents: true))
+        look(claude: 9, holding: [], at: 15)
+        #expect(!activity.keepsAwake(countingAllAgents: false) && activity.keepsAwake(countingAllAgents: true))
+        look(claude: 9, holding: [], at: 30)
+        #expect(!activity.keepsAwake(countingAllAgents: false) && !activity.keepsAwake(countingAllAgents: true))
+    }
+
+    @Test func stopAndSafetyFloorsWinOverWorkButAnExpiredTimerDoesNot() {
+        for reason in [AwakeEndReason.user, .batteryFloor, .thermalCritical, .closedLidHeat] {
+            #expect(reason.holdsBackAutoStart)
+        }
+        for reason in [AwakeEndReason.timer, .backstop] {
+            #expect(!reason.holdsBackAutoStart)
+        }
+    }
+
+    @Test func aTimedSessionOutlastsItsTimerWhileWorkHoldsIt() {
+        let session = AwakeSession.start(duration: 7200, now: now)
+        #expect(session.heldByAgents(at: now.addingTimeInterval(60)).endsAt == session.endsAt)
+        let atTheEnd = now.addingTimeInterval(7200)
+        let held = session.heldByAgents(at: atTheEnd)
+        #expect(held.endsAt == atTheEnd.addingTimeInterval(AwakeSession.agentIdleGrace))
+        #expect(!held.followsAgents)
+    }
+
     @Test func anAppHoldingSleepOffKeepsRunningWhenTheLidCloses() {
         let held = AppFreezer.targets(
             apps: apps, processes: processes, policy: AwakeFreezePolicy(mode: .listed), ownPID: 50, agentNames: [], holdingSleep: [12]
